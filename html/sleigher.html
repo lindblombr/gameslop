@@ -1,0 +1,1048 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>SLEIGHER — a Christmas delivery game</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#070b21;font-family:ui-rounded,"Segoe UI",system-ui,sans-serif}
+  canvas{display:block}
+  #tbtns{position:fixed;right:14px;bottom:14px;display:none;gap:10px;z-index:5}
+  #tbtns button{width:64px;height:64px;border-radius:50%;border:2px solid #fff3;font-size:26px;background:#ffffff1c;color:#fff;touch-action:none;-webkit-user-select:none;user-select:none}
+  @media (pointer:coarse){#tbtns{display:flex}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="tbtns">
+  <button data-k="down">▼</button>
+  <button data-k="drop">🎁</button>
+  <button data-k="up">▲</button>
+</div>
+<script>
+"use strict";
+// ============ SLEIGHER ============
+// Santa side-scroller: fly, line up inside the drop-vector cone, release the gift.
+// window.SLEIGH exposes {step, render, reset, state, setKey, release} for headless testing.
+
+(() => {
+const cvs = document.getElementById('c');
+const ctx = cvs.getContext('2d');
+const TAU = Math.PI * 2;
+let W = 800, H = 600, DPR = 1, groundY = 500;
+
+function resize(){
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  W = window.innerWidth; H = window.innerHeight;
+  cvs.width = Math.round(W * DPR); cvs.height = Math.round(H * DPR);
+  cvs.style.width = W + 'px'; cvs.style.height = H + 'px';
+  groundY = H - 90;
+  if (G) G.sleigh.y = Math.min(G.sleigh.y, groundY - 80);
+}
+window.addEventListener('resize', resize);
+
+// ---------- RNG (seeded, deterministic for gameplay) ----------
+function mulberry32(a){
+  return function(){
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const clamp = (v,a,b)=>v<a?a:(v>b?b:v);
+const lerp = (a,b,t)=>a+(b-a)*t;
+const SPAWN_DX = 8;   // gift spawns this far ahead of sleigh.x
+
+// ---------- Config ----------
+const CONFIG = {
+  g: 900,            // gravity px/s^2
+  vx0: 170,          // base forward speed
+  vxMax: 285,
+  vyMax: 250,        // vertical speed
+  vyAcc: 620,
+  coneSlack: 0.82,   // window = ±coneSlack*r of the delivery radius
+  windMax: 55,       // px/s^2 horizontal wind accel
+  spiritMiss: 8,     // spirit lost per missed gift
+};
+
+// ---------- Gift catalogue ----------
+// zone: 'chimney' | 'door' | 'yard'
+const GIFTS = [
+  {e:'🛹', name:'Skateboard',      zone:'yard',    r:34},
+  {e:'🎮', name:'Game Console',    zone:'chimney', r:15},
+  {e:'📚', name:'Book Set',        zone:'chimney', r:15},
+  {e:'🧸', name:'Teddy Bear',      zone:'chimney', r:16},
+  {e:'🚙', name:'Toy Car',         zone:'chimney', r:15},
+  {e:'🤸', name:'Trampoline',      zone:'yard',    r:40},
+  {e:'🚲', name:'BMX Bike',        zone:'yard',    r:34},
+  {e:'🎿', name:'Ski Gear',        zone:'yard',    r:34},
+  {e:'🏀', name:'Basketball Hoop', zone:'door',    r:26},
+  {e:'🧥', name:'Winter Coat',     zone:'door',    r:24},
+  {e:'🧦', name:'Cozy Socks',      zone:'chimney', r:15},
+  {e:'🧱', name:'Block Tower',     zone:'door',    r:24},
+  {e:'🎧', name:'Headphones',      zone:'chimney', r:15},
+  {e:'🛸', name:'Toy Drone',       zone:'yard',    r:34},
+];
+const WALL_COLS = ['#8e3b34','#2e6b49','#33507f','#7d5430','#5c4386','#9c6b2f'];
+const ROOF_COLS = ['#571f1c','#1e4632','#22345a','#4d3319','#3c2b5e','#61421b'];
+
+// ---------- Audio ----------
+const SND = {
+  ac:null, muted:false, master:null, musGain:null, nextNote:0, melodyI:0, timer:null,
+  ensure(){
+    if (!this.ac){
+      try{
+        this.ac = new (window.AudioContext||window.webkitAudioContext)();
+        this.master = this.ac.createGain(); this.master.gain.value = 0.5; this.master.connect(this.ac.destination);
+        this.musGain = this.ac.createGain(); this.musGain.gain.value = 0.16; this.musGain.connect(this.master);
+      }catch(e){ return; }
+    }
+    if (this.ac.state === 'suspended') this.ac.resume();
+  },
+  tone(f0, f1, dur, type, vol, dest){
+    if (!this.ac || this.muted) return;
+    const t = this.ac.currentTime, o = this.ac.createOscillator(), g = this.ac.createGain();
+    o.type = type || 'sine'; o.frequency.setValueAtTime(f0, t);
+    if (f1) o.frequency.exponentialRampToValueAtTime(Math.max(20,f1), t + dur);
+    g.gain.setValueAtTime(vol || 0.2, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(dest || this.master); o.start(t); o.stop(t + dur + 0.05);
+  },
+  noise(dur, cutFrom, cutTo, vol){
+    if (!this.ac || this.muted) return;
+    const t = this.ac.currentTime, n = Math.floor(this.ac.sampleRate * dur);
+    const buf = this.ac.createBuffer(1, n, this.ac.sampleRate), d = buf.getChannelData(0);
+    for (let i=0;i<n;i++) d[i] = Math.random()*2-1;
+    const src = this.ac.createBufferSource(); src.buffer = buf;
+    const f = this.ac.createBiquadFilter(); f.type='lowpass';
+    f.frequency.setValueAtTime(cutFrom, t); f.frequency.exponentialRampToValueAtTime(Math.max(40,cutTo), t+dur);
+    const g = this.ac.createGain(); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t+dur);
+    src.connect(f); f.connect(g); g.connect(this.master); src.start(t);
+  },
+  whoosh(){ this.tone(560, 160, 0.28, 'triangle', 0.12); },
+  deliver(perfect){
+    this.tone(659,0,0.16,'sine',0.16); setTimeout(()=>this.tone(784,0,0.16,'sine',0.16),90);
+    setTimeout(()=>this.tone(1046,0,0.3,'sine',0.18),180);
+    if (perfect) setTimeout(()=>this.tone(1318,0,0.4,'sine',0.15),270);
+  },
+  crash(){ this.noise(0.35, 900, 120, 0.4); this.tone(95, 45, 0.4, 'square', 0.16); },
+  boom(){ this.noise(1.3, 2400, 90, 0.55); this.tone(140, 28, 1.1, 'sawtooth', 0.28); },
+  // --- tiny jingle-bells BGM ---
+  startMusic(){
+    if (this.timer || !this.ac) return;
+    const N = {E4:329.63,G4:392,C4:261.63,D4:293.66,F4:349.23,A4:440,B4:493.88,G3:196,C5:523.25};
+    const mel = [
+      ['E4',1],['E4',1],['E4',2], ['E4',1],['E4',1],['E4',2], ['E4',1],['G4',1],['C4',3],['D4',1],['E4',4],
+      ['F4',1],['F4',1],['F4',1],['F4',1],['F4',1],['E4',1],['E4',1],['E4',2], ['E4',1],['D4',1],['D4',1],['E4',1],['D4',2],['G4',2],
+      ['D4',1],['D4',1],['E4',1],['D4',1],['F4',1],['E4',6],[null,2]];
+    const eighth = 0.215;
+    const tick = () => {
+      if (!this.ac) return;
+      while (this.nextNote < this.ac.currentTime + 0.4){
+        const [n, beats] = mel[this.melodyI % mel.length];
+        const dur = beats * eighth;
+        if (n && !this.muted){
+          const o = this.ac.createOscillator(), g = this.ac.createGain();
+          o.type = 'triangle'; o.frequency.value = N[n];
+          g.gain.setValueAtTime(0.0001, this.nextNote);
+          g.gain.exponentialRampToValueAtTime(0.9, this.nextNote + 0.02);
+          g.gain.exponentialRampToValueAtTime(0.0001, this.nextNote + dur*0.92);
+          o.connect(g); g.connect(this.musGain); o.start(this.nextNote); o.stop(this.nextNote + dur);
+        }
+        this.nextNote += dur; this.melodyI++;
+      }
+    };
+    this.nextNote = this.ac.currentTime + 0.1;
+    this.timer = setInterval(tick, 110);
+  },
+  stopMusic(){ if (this.timer){ clearInterval(this.timer); this.timer = null; } },
+};
+['pointerdown','mousedown','touchstart','keydown'].forEach(ev=>
+  window.addEventListener(ev, ()=>{ SND.ensure(); if (G && (G.phase==='play')) SND.startMusic(); }, {capture:true, passive:true}));
+
+// ---------- Game state ----------
+let G = null;
+let particles = [], floats = [], snow = [];
+
+function newHouse(x, rng){
+  const w = 110 + rng()*70, h0 = 92 + rng()*62, rf0 = 46 + rng()*30;
+  const f = clamp((groundY - 150) / (h0 + rf0), 0.45, 1);  // fit tall houses on short viewports
+  const h = h0 * f, roofH = rf0 * f;
+  const style = Math.floor(rng()*WALL_COLS.length);
+  return {
+    x, w, h, roofH,
+    wall: WALL_COLS[style], roof: ROOF_COLS[style],
+    chOff: 0.24 + rng()*0.28,          // chimney x offset (fraction of w)
+    resolved: null,                    // null | 'ok' | 'fail'
+    cracks: [], smokeT: 0,
+    winLit: 0.5 + rng()*0.5,
+    yardTree: rng() < 0.6, treeX: x - 104 - rng()*30,
+    porchLamp: rng() < 0.8,
+  };
+}
+function apexX(h){ return h.x + h.w/2; }
+function roofYAt(h, x){               // roof surface y at world x, or null if beyond eaves
+  const ax = apexX(h), eave = h.w/2 + 12, d = Math.abs(x - ax);
+  if (d > eave) return null;
+  return groundY - h.h - h.roofH * (1 - d/eave);
+}
+function chimneyX(h){ return h.x + h.chOff * h.w; }
+function chimneyTopY(h){ return roofYAt(h, chimneyX(h)) - 22; }
+function zonePos(h, zone){
+  if (zone === 'chimney') return { x: chimneyX(h), y: chimneyTopY(h) };
+  if (zone === 'door')    return { x: h.x + h.w + 16, y: groundY };
+  return { x: h.x - 48, y: groundY }; // yard
+}
+
+function startRun(seed){
+  const rng = mulberry32(seed);
+  G = {
+    rng, seed, phase:'play', paused:false, t:0,
+    camX: 0,
+    sleigh: { x: 0, y: H*0.38, vy: 0, tilt: 0 },
+    vx: CONFIG.vx0,
+    wind: (rng()*2 - 1) * CONFIG.windMax,
+    houses: [], housesGenUpTo: 0,
+    target: null, gift: null, giftTrail: [],
+    falling: null,
+    spirit: 100, delivered: 0, misses: 0, score: 0, streak: 0, bestStreak: 0,
+    shake: 0, flash: 0, doomedT: 0, boomT: 0,
+    deer: null, // filled when doomed
+    redFlash: 0,
+  };
+  G.housesGenUpTo = 620;
+  let hx = 650;
+  while (hx < 2600){ const hh = newHouse(hx, rng); G.houses.push(hh); hx = hh.x + hh.w + 250 + rng()*190; }
+  G.housesGenUpTo = hx;
+  pickTarget();
+  particles = []; floats = [];
+}
+
+function ensureHouses(){
+  const need = G.camX + W + 900;
+  let hx = G.housesGenUpTo;
+  while (hx < need){
+    const hh = newHouse(hx, G.rng);
+    G.houses.push(hh); hx = hh.x + hh.w + 250 + G.rng()*190;
+  }
+  G.housesGenUpTo = hx;
+  if (G.houses.length > 40) G.houses = G.houses.filter(h => h.x + h.w > G.camX - 800);
+}
+
+function pickTarget(){
+  for (const h of G.houses){
+    if (h.resolved) continue;
+    const z = zonePos(h, 'door'), zy = zonePos(h, 'yard');
+    const tx = Math.max(z.x, zy.x);
+    if (tx > G.sleigh.x + 260){
+      G.gift = GIFTS[Math.floor(G.rng()*GIFTS.length)];
+      G.target = h;
+      return;
+    }
+  }
+  G.target = null; G.gift = null;
+}
+
+// release window: world x range for the sleigh so the gift lands within coneSlack*r of target
+function dropWindow(){
+  if (!G.target || !G.gift) return null;
+  const z = zonePos(G.target, G.gift.zone);
+  const gy = G.sleigh.y + 22;                      // gift spawn y
+  const depth = z.y - gy;
+  if (depth <= 10) return null;
+  const vy0 = G.sleigh.vy, g = CONFIG.g;
+  const t = (-vy0 + Math.sqrt(Math.max(0, vy0*vy0 + 2*g*depth))) / g;
+  // gift spawns at sleigh.x + SPAWN_DX, so the sleigh-x window shifts back by that
+  const dx = G.vx * t + 0.5 * G.wind * t * t + SPAWN_DX;
+  const hw = G.gift.r * CONFIG.coneSlack;
+  return { lo: z.x - dx - hw, hi: z.x - dx + hw, t, tx: z.x, ty: z.y, gy };
+}
+
+function releaseGift(){
+  if (!G || G.phase !== 'play' || G.paused) return;
+  if (!G.gift || G.falling){ SND.tone(300,200,0.12,'square',0.06); return; }
+  const w = dropWindow();
+  G.falling = {
+    x: G.sleigh.x + SPAWN_DX, y: G.sleigh.y + 22,
+    vx: G.vx, vy: G.sleigh.vy,
+    gift: G.gift, house: G.target, rot: 0, vrot: (G.rng()*2-1)*5,
+    inWindow: !!w && G.sleigh.x >= w.lo && G.sleigh.x <= w.hi,
+    resolved: false,
+  };
+  G.giftTrail = [];
+  SND.whoosh();
+}
+
+function spawnCracks(h, x, y, n, rng){
+  for (let i=0;i<n;i++){
+    const pts = [{x:x-h.x, y:y-groundY}];
+    let px = pts[0].x, py = pts[0].y, ang = Math.PI/2 + (rng()-0.5)*1.6;
+    const segs = 2 + Math.floor(rng()*3);
+    for (let s=0;s<segs;s++){
+      ang += (rng()-0.5)*1.1;
+      px += Math.cos(ang)*(10+rng()*18); py += Math.abs(Math.sin(ang))*(8+rng()*14);
+      pts.push({x:px, y:py});
+    }
+    h.cracks.push(pts);
+  }
+}
+
+function resolveGift(ok, where, dist){
+  const h = G.falling.house;
+  if (ok){
+    G.delivered++; G.streak++; G.bestStreak = Math.max(G.bestStreak, G.streak);
+    const perfect = dist !== undefined && dist <= (G.falling.gift.r * 0.35);
+    const pts = 100 + G.streak * 25 + (perfect ? 50 : 0);
+    G.score += pts;
+    h.resolved = 'ok'; h.deliverPos = { x: G.falling.x, y: G.falling.y };
+    h.litWin = 1;
+    const zp = zonePos(h, G.falling.gift.zone);
+    floats.push({x: zp.x, y: zp.y - 46, txt: (perfect ? 'PERFECT! +' : '+') + pts, col: '#8dff8d', t: 0});
+    burst(zp.x, zp.y - 10, 26, ['#ffe66d','#8dff8d','#ffffff','#7ad7ff'], 200);
+    SND.deliver(perfect);
+    G.flash = 0.22;
+  } else {
+    G.misses++; G.streak = 0;
+    h.resolved = 'fail';
+    G.lastMiss = { where, x: G.falling.x, y: G.falling.y, inWindow: G.falling.inWindow,
+                   zone: G.falling.gift.zone, zx: zonePos(h, G.falling.gift.zone).x };
+    G.spirit = Math.max(0, G.spirit - CONFIG.spiritMiss);
+    G.redFlash = 0.5; G.shake = Math.max(G.shake, 9);
+    floats.push({x: G.falling.x, y: G.falling.y - 40, txt: where + '  −8% SPIRIT', col: '#ff7a6e', t: 0});
+    SND.crash();
+    if (G.spirit <= 0) beginDoom();
+  }
+  G.falling = null;
+  pickTarget();
+}
+
+function burst(x, y, n, cols, sp){
+  for (let i=0;i<n;i++){
+    const a = Math.random()*TAU, s = Math.random()*sp;
+    particles.push({x, y, vx: Math.cos(a)*s, vy: Math.sin(a)*s - 60, life: 0.5 + Math.random()*0.8,
+      t: 0, col: cols[Math.floor(Math.random()*cols.length)], size: 2 + Math.random()*3, grav: 500});
+  }
+}
+
+function beginDoom(){
+  G.phase = 'doomed'; G.doomedT = 0;
+  G.deer = [
+    {x: G.sleigh.x + 60, y: G.sleigh.y - 14, vx: 120, vy: -260},
+    {x: G.sleigh.x + 110, y: G.sleigh.y - 4,  vx: 150, vy: -300},
+  ];
+  SND.stopMusic(); SND.boom();
+}
+
+// ---------- Update ----------
+function step(dt){
+  dt = Math.min(dt, 1/30);
+  if (!G) return;
+  // snow always drifts
+  for (const s of snow){
+    s.y += s.v * dt * (G ? 1 : 1); s.x += (s.sway + (G ? -G.vx*0.06 : 0)) * dt;
+    if (s.y > H + 6){ s.y = -6; s.x = Math.random()*W; }
+    if (s.x < -8) s.x = W + 8; else if (s.x > W + 8) s.x = -8;
+  }
+  if (G.phase === 'menu' || G.paused) return;
+
+  G.t += dt;
+
+  // particles / floats
+  for (const p of particles){ p.t += dt; p.vy += p.grav*dt; p.x += p.vx*dt; p.y += p.vy*dt; }
+  particles = particles.filter(p => p.t < p.life);
+  for (const f of floats) f.t += dt;
+  floats = floats.filter(f => f.t < 1.4);
+  G.shake = Math.max(0, G.shake - 26*dt);
+  G.flash = Math.max(0, G.flash - dt); G.redFlash = Math.max(0, G.redFlash - 1.4*dt);
+
+  if (G.phase === 'doomed'){
+    G.doomedT += dt;
+    G.sleigh.vy += CONFIG.g * 0.85 * dt;
+    G.sleigh.y += G.sleigh.vy * dt;
+    G.sleigh.tilt += 2.4 * dt;
+    G.sleigh.x += G.vx * 0.6 * dt;
+    if (G.deer) for (const d of G.deer){ d.x += d.vx*dt; d.y += d.vy*dt; }
+    if (G.sleigh.y >= groundY - 16){
+      G.sleigh.y = groundY - 16;
+      G.phase = 'boom'; G.boomT = 0; G.shake = 26;
+      SND.boom();
+      burst(G.sleigh.x, groundY - 10, 130, ['#ff9a3d','#ffd23d','#ff5e3d','#ffffff','#8a8a8a'], 420);
+      particles.push({ring:true, x:G.sleigh.x, y:groundY-6, t:0, life:0.8, col:'#ffd9a0', size:0, grav:0});
+    }
+    G.camX = G.sleigh.x - 260;
+    return;
+  }
+  if (G.phase === 'boom'){ G.boomT += dt; if (G.boomT > 1.3) G.phase = 'over'; return; }
+  if (G.phase === 'over') return;
+  if (G.phase !== 'play') return;
+
+  // forward speed eases up with deliveries
+  G.vx = Math.min(CONFIG.vxMax, CONFIG.vx0 + G.delivered * 3.2);
+  G.sleigh.x += G.vx * dt;
+  G.camX = G.sleigh.x - 260;
+  ensureHouses();
+
+  // vertical control
+  const K = keys;
+  if (K.up)       G.sleigh.vy -= CONFIG.vyAcc * dt;
+  else if (K.down)G.sleigh.vy += CONFIG.vyAcc * dt;
+  else            G.sleigh.vy -= Math.sign(G.sleigh.vy) * Math.min(Math.abs(G.sleigh.vy), 340*dt);
+  G.sleigh.vy = clamp(G.sleigh.vy, -CONFIG.vyMax, CONFIG.vyMax);
+  G.sleigh.y = clamp(G.sleigh.y + G.sleigh.vy * dt, 70, groundY - 80);
+  if (G.sleigh.y <= 71 || G.sleigh.y >= groundY - 81) G.sleigh.vy *= 0.4;
+  G.sleigh.tilt = lerp(G.sleigh.tilt, clamp(G.sleigh.vy / 620, -0.35, 0.35), 8*dt);
+
+  // house chimney smoke + delivered glow
+  for (const h of G.houses){
+    if (h.resolved === 'fail' && h.smokeT <= G.t + 3){
+      if (Math.random() < 0.25){
+        particles.push({x: h.x + h.w*0.5 + (Math.random()*40-20), y: groundY - h.h - h.roofH*0.5,
+          vx: -20 + Math.random()*15, vy: -30 - Math.random()*25, life: 1.6, t: 0,
+          col: '#555a66', size: 5 + Math.random()*5, grav: -8});
+      }
+    }
+  }
+
+  // falling gift physics
+  if (G.falling){
+    const f = G.falling, gr = 12, steps = 3, sdt = dt/steps;
+    for (let i=0;i<steps && G.falling;i++){
+      const ff = G.falling;
+      const py = ff.y;
+      // velocity-Verlet: matches the analytic cone exactly (plain Euler overshoots ~vx·a·T/2)
+      const ax = G.wind, ay = CONFIG.g;
+      ff.x += ff.vx * sdt + 0.5 * ax * sdt * sdt;
+      ff.y += ff.vy * sdt + 0.5 * ay * sdt * sdt;
+      ff.vx += ax * sdt; ff.vy += ay * sdt;
+      ff.rot += ff.vrot * sdt;
+      if (Math.random() < 0.6) G.giftTrail.push({x: ff.x, y: ff.y, t: 0});
+      for (const gp of G.giftTrail) gp.t += sdt;
+      G.giftTrail = G.giftTrail.filter(gp => gp.t < 0.5);
+
+      const h = ff.house, z = zonePos(h, ff.gift.zone);
+      // chimney delivery
+      if (ff.gift.zone === 'chimney'){
+        if (ff.y + gr*0.5 >= z.y && ff.y + gr*0.5 < z.y + 26 && Math.abs(ff.x - z.x) <= ff.gift.r){
+          ff.y = z.y - gr*0.5; resolveGift(true, 'IN THE CHIMNEY', Math.abs(ff.x - z.x)); continue;
+        }
+        // hit chimney side
+        if (Math.abs(ff.x - chimneyX(h)) <= 13 && ff.y + gr >= chimneyTopY(h) && py + gr < chimneyTopY(h) + 34){
+          spawnCracks(h, ff.x, chimneyTopY(h), 3, G.rng); burst(ff.x, ff.y, 14, ['#9a8f86','#6d665f'], 140);
+          resolveGift(false, 'SMASHED THE CHIMNEY'); continue;
+        }
+      } else {
+        // ground-zone delivery
+        if (ff.y + gr >= groundY && Math.abs(ff.x - z.x) <= ff.gift.r){
+          ff.y = groundY - gr; resolveGift(true, ff.gift.zone==='door'?'AT THE FRONT DOOR':'IN THE BACK YARD', Math.abs(ff.x - z.x)); continue;
+        }
+      }
+      // roof crash (any house)
+      let crashed = false;
+      for (const hh of G.houses){
+        const ry = roofYAt(hh, ff.x);
+        if (ry !== null && ff.y + gr >= ry && py + gr <= ry + 30){
+          spawnCracks(hh, ff.x, ry, 4, G.rng);
+          burst(ff.x, ry, 18, ['#e8ecf5','#b9c3d6','#ff8f6b'], 160);
+          if (hh !== h) hh.resolved = hh.resolved || 'fail';
+          resolveGift(false, 'CRASHED ON A ROOF'); crashed = true; break;
+        }
+      }
+      if (crashed) continue;
+      // ground
+      if (ff.y + gr >= groundY){
+        ff.y = groundY - gr;
+        burst(ff.x, groundY - 6, 16, ['#ffffff','#dfe8f5'], 130);
+        resolveGift(false, 'LOST IN THE SNOW');
+      }
+    }
+  }
+}
+
+// ---------- Rendering ----------
+function makeSnow(){
+  snow = [];
+  const n = Math.floor(W * H / 9000);
+  for (let i=0;i<n;i++) snow.push({x: Math.random()*W, y: Math.random()*H, v: 22 + Math.random()*46,
+    sway: -14 + Math.random()*28, r: 0.8 + Math.random()*1.8, a: 0.35 + Math.random()*0.5});
+}
+
+function drawBackground(){
+  const sky = ctx.createLinearGradient(0,0,0,H);
+  sky.addColorStop(0,'#050a24'); sky.addColorStop(0.55,'#0c1638'); sky.addColorStop(1,'#17264f');
+  ctx.fillStyle = sky; ctx.fillRect(0,0,W,H);
+  // stars (fixed to camX parallax)
+  const rngS = mulberry32(1234);
+  ctx.fillStyle = '#ffffff';
+  for (let i=0;i<90;i++){
+    const sx = (rngS()*4000 - G.camX*0.05) % 4000, sy = rngS()*H*0.55;
+    const tw = 0.4 + 0.6*Math.abs(Math.sin(G.t*2 + i));
+    const x2 = ((sx % (W+40)) + W+40) % (W+40) - 20;
+    ctx.globalAlpha = 0.5*tw; ctx.fillRect(x2, sy, 1.6, 1.6);
+  }
+  ctx.globalAlpha = 1;
+  // moon
+  const mx = ((-G.camX*0.03) % (W+300) + W+300) % (W+300) - 150, my = H*0.16;
+  ctx.fillStyle = '#fff7d6'; ctx.beginPath(); ctx.arc(mx+220, my, 34, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#f2e8bc'; ctx.beginPath(); ctx.arc(mx+210, my-8, 6, 0, TAU); ctx.arc(mx+232, my+10, 8, 0, TAU); ctx.fill();
+  // far hills
+  for (const [par, col, hA, hw] of [[0.12,'#101b40',120,260],[0.22,'#152350',90,190]]){
+    ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(0, H);
+    for (let x=0;x<=W;x+=14){
+      const wx = x + G.camX*par;
+      const y = groundY - 60 - hA - Math.sin(wx/hw)*hA*0.8 - Math.sin(wx/(hw*0.37)+1.7)*hA*0.3;
+      ctx.lineTo(x, y);
+    }
+    ctx.lineTo(W, H); ctx.fill();
+  }
+}
+
+function drawTree(x){
+  ctx.fillStyle = '#5b4426'; ctx.fillRect(x-3, groundY-22, 6, 22);
+  for (let i=0;i<3;i++){
+    const w = 30 - i*6, y = groundY - 22 - i*16;
+    ctx.fillStyle = '#1d5c38';
+    ctx.beginPath(); ctx.moveTo(x-w, y); ctx.lineTo(x+w, y); ctx.lineTo(x, y-30); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    ctx.beginPath(); ctx.moveTo(x-w*0.7, y-3); ctx.lineTo(x+w*0.7, y-3); ctx.lineTo(x, y-24); ctx.fill();
+  }
+}
+
+function drawHouse(h){
+  const x = h.x - G.camX, y = groundY;
+  const wallH = h.h, apexY = y - h.h - h.roofH, ax = x + h.w/2;
+  // body
+  ctx.fillStyle = h.wall; ctx.fillRect(x, y - wallH, h.w, wallH);
+  ctx.fillStyle = 'rgba(0,0,0,0.14)'; ctx.fillRect(x, y - wallH, h.w, 10);
+  // roof
+  ctx.fillStyle = h.roof;
+  ctx.beginPath(); ctx.moveTo(x - 12, y - wallH); ctx.lineTo(ax, apexY); ctx.lineTo(x + h.w + 12, y - wallH); ctx.fill();
+  // roof snow cap
+  ctx.strokeStyle = '#eef4ff'; ctx.lineJoin = 'round'; ctx.lineWidth = 7;
+  ctx.beginPath(); ctx.moveTo(x - 10, y - wallH); ctx.lineTo(ax, apexY + 3); ctx.lineTo(x + h.w + 10, y - wallH); ctx.stroke();
+  // chimney
+  const cx = x + h.chOff * h.w, cry = roofYAt(h, h.x + h.chOff*h.w);
+  ctx.fillStyle = '#6d5348'; ctx.fillRect(cx - 13, cry - 22, 26, 32);
+  ctx.fillStyle = '#4e3a33'; ctx.fillRect(cx - 15, cry - 26, 30, 7);
+  ctx.fillStyle = '#eef4ff'; ctx.fillRect(cx - 15, cry - 28, 30, 4);
+  // door (right side)
+  const dx = x + h.w - 26;
+  ctx.fillStyle = '#4a2c1c'; ctx.fillRect(dx, y - 52, 24, 52);
+  ctx.fillStyle = '#e8c76a'; ctx.fillRect(dx + 17, y - 30, 4, 4);
+  if (h.porchLamp){
+    ctx.fillStyle = '#ffd76e'; ctx.beginPath(); ctx.arc(dx - 8, y - 46, 3.4, 0, TAU); ctx.fill();
+    ctx.fillStyle = 'rgba(255,215,110,0.14)'; ctx.beginPath(); ctx.arc(dx - 8, y - 46, 13, 0, TAU); ctx.fill();
+  }
+  // windows (lit)
+  const litGlow = h.resolved === 'ok' ? 1 : h.winLit;
+  for (let i=0;i<2;i++){
+    const wxp = x + 14 + i*44;
+    if (wxp > dx - 16) continue;
+    ctx.fillStyle = litGlow > 0.6 ? '#ffe9a3' : '#2b3c63';
+    ctx.fillRect(wxp, y - wallH + 18, 22, 20);
+    ctx.strokeStyle = '#00000033'; ctx.lineWidth = 2; ctx.strokeRect(wxp, y - wallH + 18, 22, 20);
+    if (litGlow > 0.6){ ctx.fillStyle = 'rgba(255,224,150,0.12)'; ctx.fillRect(wxp-8, y - wallH + 10, 38, 36); }
+  }
+  // snow ground mound at base
+  ctx.fillStyle = '#e8eef8';
+  ctx.beginPath(); ctx.ellipse(x + h.w/2, y, h.w*0.75, 10, 0, Math.PI, TAU); ctx.fill();
+  // front step
+  ctx.fillStyle = '#c9d3e4'; ctx.fillRect(x + h.w, y - 8, 32, 8);
+  // fence + tree (yard = left)
+  if (h.yardTree) drawTree(h.treeX - G.camX);
+  ctx.strokeStyle = '#cdd7e6'; ctx.lineWidth = 3;
+  for (let fx = x - 74; fx < x - 12; fx += 13){
+    ctx.beginPath(); ctx.moveTo(fx, y); ctx.lineTo(fx, y - 26); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(fx-3, y-24); ctx.lineTo(fx, y-31); ctx.lineTo(fx+3, y-24); ctx.fill();
+  }
+  ctx.beginPath(); ctx.moveTo(x-76, y-18); ctx.lineTo(x-12, y-18); ctx.stroke();
+  // damage
+  if (h.cracks.length){
+    ctx.strokeStyle = 'rgba(15,15,22,0.8)'; ctx.lineWidth = 2.4; ctx.lineCap = 'round';
+    for (const cr of h.cracks){
+      ctx.beginPath(); ctx.moveTo(x + cr[0].x, y + cr[0].y);
+      for (let i=1;i<cr.length;i++) ctx.lineTo(x + cr[i].x, y + cr[i].y);
+      ctx.stroke();
+    }
+    const so = ctx.createRadialGradient(x + h.cracks[0][0].x, y + h.cracks[0][0].y, 2, x + h.cracks[0][0].x, y + h.cracks[0][0].y, 34);
+    so.addColorStop(0,'rgba(20,16,14,0.35)'); so.addColorStop(1,'rgba(20,16,14,0)');
+    ctx.fillStyle = so; ctx.fillRect(x + h.cracks[0][0].x - 36, y + h.cracks[0][0].y - 36, 72, 72);
+  }
+}
+
+function drawZoneMarker(h, zone, r, now){
+  const z = zonePos(h, zone), zx = z.x - G.camX, zy = z.y;
+  const pulse = 1 + 0.08*Math.sin(now*6);
+  ctx.save();
+  ctx.strokeStyle = 'rgba(120,255,170,0.9)'; ctx.lineWidth = 2.5; ctx.setLineDash([8,6]);
+  ctx.lineDashOffset = -now*30;
+  if (zone === 'chimney'){
+    ctx.beginPath(); ctx.ellipse(zx, zy - 2, r*pulse, r*0.45*pulse, 0, 0, TAU); ctx.stroke();
+    // sock hanging beside chimney
+    ctx.setLineDash([]);
+    ctx.translate(zx + 20, zy + 14); ctx.rotate(0.06);
+    ctx.fillStyle = '#d8332f'; ctx.fillRect(-5, -12, 10, 16);
+    ctx.fillStyle = '#f2f2f2'; ctx.fillRect(-5, -12, 10, 5);
+    ctx.fillStyle = '#d8332f'; ctx.beginPath(); ctx.arc(6, 8, 7, -Math.PI/2, Math.PI/2); ctx.fill();
+    ctx.fillStyle = '#f2f2f2'; ctx.beginPath(); ctx.arc(6, 8, 7, -Math.PI/2, Math.PI/2); ctx.arc(6, 8, 3.5, -Math.PI/2, Math.PI/2); ctx.fill('evenodd');
+  } else {
+    ctx.beginPath(); ctx.ellipse(zx, zy - 4, r*pulse, r*0.32*pulse, 0, 0, TAU); ctx.stroke();
+    ctx.setLineDash([]);
+    if (zone === 'door'){
+      // wreath on door
+      ctx.strokeStyle = '#1e7a45'; ctx.lineWidth = 6;
+      ctx.beginPath(); ctx.arc(zx - 14, zy - 74, 11, 0, TAU); ctx.stroke();
+      ctx.fillStyle = '#d8332f'; ctx.fillRect(zx - 17, zy - 62, 6, 6);
+    } else {
+      // ribbon flag
+      ctx.strokeStyle = '#e8ecf5'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(zx + r + 8, zy); ctx.lineTo(zx + r + 8, zy - 40); ctx.stroke();
+      ctx.fillStyle = '#d8332f';
+      ctx.beginPath(); ctx.moveTo(zx + r + 8, zy - 40); ctx.lineTo(zx + r + 30, zy - 34); ctx.lineTo(zx + r + 8, zy - 26); ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+function drawCone(w, now){
+  const gy = w.gy, inW = G.sleigh.x >= w.lo && G.sleigh.x <= w.hi;
+  const lo = w.lo - G.camX, hi = w.hi - G.camX, tx = w.tx - G.camX;
+  const col = inW ? 'rgba(110,255,160,' : 'rgba(120,180,255,';
+  ctx.save();
+  const grad = ctx.createLinearGradient(0, gy, 0, w.ty);
+  grad.addColorStop(0, col + '0.28)'); grad.addColorStop(1, col + '0.05)');
+  ctx.fillStyle = grad;
+  ctx.beginPath(); ctx.moveTo(tx, w.ty); ctx.lineTo(lo, gy); ctx.lineTo(hi, gy); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = col + '0.95)'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(tx, w.ty); ctx.lineTo(lo, gy); ctx.moveTo(tx, w.ty); ctx.lineTo(hi, gy); ctx.stroke();
+  // end caps on the sleigh-altitude line
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(lo, gy - 9); ctx.lineTo(lo, gy + 9); ctx.moveTo(hi, gy - 9); ctx.lineTo(hi, gy + 9); ctx.stroke();
+  // plumb line from sleigh
+  ctx.setLineDash([4,7]); ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(G.sleigh.x - G.camX, G.sleigh.y + 14); ctx.lineTo(G.sleigh.x - G.camX, w.ty); ctx.stroke();
+  ctx.restore();
+}
+
+function drawDeer(x, y, ph, fleeing){
+  ctx.save(); ctx.translate(x, y);
+  ctx.strokeStyle = '#caa677'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+  const kick = a => Math.sin(ph + a) * 7;
+  for (let i=0;i<2;i++){
+    ctx.beginPath(); ctx.moveTo(1, 2); ctx.lineTo(14 + 10*(i?1:-1), 12 + 10*(i?1:-1)); ctx.stroke();
+  }
+  // body
+  ctx.fillStyle = '#9a6b43';
+  ctx.beginPath(); ctx.ellipse(6, -2, 17, 10, -0.1, 0, TAU); ctx.fill();
+  // legs
+  ctx.strokeStyle = '#7c5432';
+  ctx.beginPath();
+  ctx.moveTo(-6, 4); ctx.lineTo(-9 + kick(0), 18);
+  ctx.moveTo(0, 5);  ctx.lineTo(-1 + kick(2.1), 18);
+  ctx.moveTo(10, 5); ctx.lineTo(12 + kick(3.4), 18);
+  ctx.moveTo(15, 4); ctx.lineTo(19 + kick(4.7), 18);
+  ctx.stroke();
+  // neck + head
+  ctx.fillStyle = '#9a6b43';
+  ctx.beginPath(); ctx.ellipse(21, -12, 6.5, 9, 0.5, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#a97a50'; ctx.beginPath(); ctx.ellipse(27, -18, 7.5, 5, 0.35, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#1c1c1c'; ctx.beginPath(); ctx.arc(32, -19, 1.4, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#3a2a1e'; ctx.beginPath(); ctx.arc(33.5, -17.5, 1.2, 0, TAU); ctx.fill();
+  // antlers
+  ctx.strokeStyle = '#d8c199'; ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(22, -20); ctx.lineTo(17, -32); ctx.moveTo(19, -27); ctx.lineTo(13, -30); ctx.moveTo(18, -25); ctx.lineTo(23, -34);
+  ctx.moveTo(26, -21); ctx.lineTo(24, -33); ctx.moveTo(25, -28); ctx.lineTo(30, -32);
+  ctx.stroke();
+  // red nose (Rudolph)
+  ctx.fillStyle = '#ff4b3e'; ctx.beginPath(); ctx.arc(34.5, -18, 2.4, 0, TAU); ctx.fill();
+  ctx.fillStyle = 'rgba(255,75,62,0.25)'; ctx.beginPath(); ctx.arc(34.5, -18, 6.5, 0, TAU); ctx.fill();
+  ctx.restore();
+}
+
+function drawSleigh(x, y, tilt, withSanta){
+  ctx.save(); ctx.translate(x, y); ctx.rotate(tilt);
+  // runners
+  ctx.strokeStyle = '#e8c76a'; ctx.lineWidth = 3.4; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(-30, 16); ctx.lineTo(24, 16); ctx.quadraticCurveTo(33, 16, 33, 7); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-26, 16); ctx.lineTo(-26, 6); ctx.moveTo(18, 16); ctx.lineTo(18, 6); ctx.stroke();
+  // body
+  ctx.fillStyle = '#c62f2b';
+  ctx.beginPath();
+  ctx.moveTo(-30, 6); ctx.quadraticCurveTo(-34, -12, -20, -12); ctx.lineTo(14, -12);
+  ctx.quadraticCurveTo(28, -12, 26, 2); ctx.quadraticCurveTo(24, 8, 14, 8); ctx.lineTo(-24, 8); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = '#e8c76a'; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.moveTo(-30, 4); ctx.quadraticCurveTo(-34, -12, -20, -12); ctx.lineTo(14, -12);
+  ctx.quadraticCurveTo(28, -12, 26, 2); ctx.stroke();
+  // gold trim
+  ctx.beginPath(); ctx.moveTo(-26, 0); ctx.lineTo(24, 0); ctx.stroke();
+  if (withSanta){
+    // gift sack
+    ctx.fillStyle = '#7d4f2c'; ctx.beginPath(); ctx.ellipse(-19, -16, 12, 10, -0.2, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#a3703f'; ctx.beginPath(); ctx.arc(-14, -24, 4.5, 0, TAU); ctx.fill();
+    const miniG = ['🎁','🧸','🚙']; ctx.font = '11px serif';
+    ctx.fillText(miniG[0], -27, -18); ctx.fillText(miniG[1], -20, -22); ctx.fillText(miniG[2], -13, -19);
+    // santa body
+    ctx.fillStyle = '#d8332f'; ctx.beginPath(); ctx.arc(-1, -18, 11, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#f2f2f2'; ctx.fillRect(-1, -22, 4, 12);   // fur strip
+    // head
+    ctx.fillStyle = '#ffd9b3'; ctx.beginPath(); ctx.arc(0, -32, 6.4, 0, TAU); ctx.fill();
+    // beard
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(0.5, -28, 5.6, -0.15, Math.PI + 0.15); ctx.fill();
+    // hat
+    ctx.fillStyle = '#d8332f';
+    ctx.beginPath(); ctx.moveTo(-6.6, -35); ctx.quadraticCurveTo(2, -44, 10, -39); ctx.lineTo(7, -35.5);
+    ctx.quadraticCurveTo(0, -38, -6.4, -34.2); ctx.fill();
+    ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(10.5, -39, 3, 0, TAU); ctx.fill();
+    ctx.fillRect(-7.5, -36, 13, 3);
+    // arms
+    ctx.strokeStyle = '#d8332f'; ctx.lineWidth = 4.6; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(7, -18); ctx.lineTo(17, -13); ctx.stroke();
+    ctx.fillStyle = '#7a4a22'; ctx.beginPath(); ctx.arc(18, -12.5, 3, 0, TAU); ctx.fill();  // rein
+  }
+  ctx.restore();
+}
+
+function drawHUD(now){
+  // ---- Christmas Spirit gauge ----
+  const gx = 18, gy2 = 16, gw = 250, gh = 22;
+  ctx.save();
+  ctx.fillStyle = 'rgba(6,10,26,0.6)'; rr(gx-8, gy2-8, gw+112, gh+16, 10); ctx.fill();
+  ctx.strokeStyle = '#e8c76a'; ctx.lineWidth = 2; rr(gx, gy2, gw, gh, 7); ctx.stroke();
+  const p = G.spirit / 100;
+  const gc = ctx.createLinearGradient(gx, 0, gx+gw, 0);
+  if (p > 0.35){ gc.addColorStop(0, '#1f9e57'); gc.addColorStop(1, '#43d47c'); }
+  else { gc.addColorStop(0, '#b02a24'); gc.addColorStop(1, '#e8564e'); }
+  if (p > 0){
+    ctx.save(); rr(gx+2, gy2+2, (gw-4)*p, gh-4, 5); ctx.clip();
+    ctx.fillStyle = gc; ctx.fillRect(gx, gy2, gw, gh);
+    // candy-cane stripes
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 5;
+    for (let sx = gx - 30; sx < gx + gw; sx += 18){
+      ctx.beginPath(); ctx.moveTo(sx, gy2 + gh); ctx.lineTo(sx + 12, gy2); ctx.stroke();
+    }
+    ctx.restore();
+  }
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 14px ui-rounded, system-ui';
+  ctx.fillText('🎄 CHRISTMAS SPIRIT', gx, gy2 + gh + 18);
+  ctx.font = 'bold 17px ui-rounded, system-ui'; ctx.textAlign = 'right';
+  ctx.fillText(Math.round(G.spirit) + '%', gx + gw + 96, gy2 + gh - 4);
+  ctx.textAlign = 'left';
+  ctx.restore();
+
+  // ---- score cluster (top right) ----
+  ctx.save();
+  ctx.textAlign = 'right';
+  ctx.fillStyle = 'rgba(6,10,26,0.6)'; rr(W-220, 12, 206, 74, 10); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 16px ui-rounded, system-ui';
+  ctx.fillText('SCORE  ' + G.score, W - 26, 36);
+  ctx.font = '13px ui-rounded, system-ui'; ctx.fillStyle = '#cfe3ff';
+  ctx.fillText('Delivered: ' + G.delivered + '   Missed: ' + G.misses, W - 26, 56);
+  ctx.fillStyle = G.streak >= 3 ? '#ffe66d' : '#cfe3ff';
+  ctx.fillText(G.streak > 0 ? 'Streak ×' + G.streak : '—', W - 26, 74);
+  ctx.restore();
+
+  // ---- current gift card (top center) ----
+  ctx.save();
+  const cw = 340, cx0 = (W - cw)/2;
+  ctx.fillStyle = 'rgba(6,10,26,0.62)'; rr(cx0, 12, cw, 86, 12); ctx.fill();
+  ctx.strokeStyle = '#e8c76a88'; ctx.lineWidth = 2; rr(cx0, 12, cw, 86, 12); ctx.stroke();
+  if (G.falling){
+    ctx.fillStyle = '#9fb4d8'; ctx.font = '15px ui-rounded, system-ui'; ctx.textAlign = 'center';
+    ctx.fillText('gift in the air…', W/2, 52);
+  } else if (G.gift){
+    ctx.font = '36px "Apple Color Emoji","Segoe UI Emoji",serif'; ctx.textAlign = 'center';
+    ctx.fillText(G.gift.e, cx0 + 44, 62);
+    ctx.textAlign = 'left'; ctx.fillStyle = '#fff'; ctx.font = 'bold 17px ui-rounded, system-ui';
+    ctx.fillText(G.gift.name, cx0 + 82, 42);
+    const zoneTxt = G.gift.zone === 'chimney' ? '🏠 CHIMNEY' : G.gift.zone === 'door' ? '🚪 FRONT DOOR' : '🌲 BACK YARD';
+    const zoneCol = G.gift.zone === 'chimney' ? '#7ad7ff' : G.gift.zone === 'door' ? '#ffe66d' : '#8dff8d';
+    ctx.fillStyle = zoneCol; ctx.font = 'bold 15px ui-rounded, system-ui';
+    ctx.fillText('DELIVER TO →  ' + zoneTxt, cx0 + 82, 66);
+    ctx.fillStyle = '#9fb4d8'; ctx.font = '12px ui-rounded, system-ui';
+    ctx.fillText('RELEASE (SPACE) INSIDE THE CONE', cx0 + 82, 86);
+  }
+  ctx.restore();
+
+  // ---- wind indicator ----
+  if (Math.abs(G.wind) > 8){
+    const wc = G.wind > 0 ? '→' : '←';
+    const wn = Math.round(Math.abs(G.wind) / 8);
+    ctx.save();
+    ctx.fillStyle = 'rgba(6,10,26,0.6)'; rr(W/2 - 52, 106, 104, 26, 8); ctx.fill();
+    ctx.fillStyle = '#cfe3ff'; ctx.font = 'bold 14px ui-rounded, system-ui'; ctx.textAlign = 'center';
+    ctx.fillText('WIND ' + wc.repeat(Math.min(3, wn)) + ' ' + wn, W/2, 124);
+    ctx.restore();
+  }
+
+  // controls hint
+  if (G.delivered < 2 && G.misses < 2){
+    ctx.save(); ctx.fillStyle = 'rgba(255,255,255,0.7)'; ctx.font = '13px ui-rounded, system-ui'; ctx.textAlign = 'center';
+    ctx.fillText('▲/▼ or W/S — altitude · SPACE — release gift · M — mute · P — pause', W/2, H - 16);
+    ctx.restore();
+  }
+}
+function rr(x, y, w, h, r){
+  ctx.beginPath();
+  ctx.moveTo(x+r, y); ctx.arcTo(x+w, y, x+w, y+h, r); ctx.arcTo(x+w, y+h, x, y+h, r);
+  ctx.arcTo(x, y+h, x, y, r); ctx.arcTo(x, y, x+w, y, r); ctx.closePath();
+}
+
+function render(){
+  if (!G) return;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  const sh = G.shake;
+  const shx = sh ? (Math.random()*2-1)*sh : 0, shy = sh ? (Math.random()*2-1)*sh : 0;
+  drawBackground();
+  ctx.save(); ctx.translate(shx, shy);
+
+  // ground
+  ctx.fillStyle = '#dfe7f3'; ctx.fillRect(-4, groundY, W + 8, H - groundY + 4);
+  ctx.fillStyle = '#cfd9e9';
+  ctx.beginPath(); ctx.moveTo(0, groundY);
+  for (let x=0;x<=W;x+=18){
+    const wx = x + G.camX;
+    ctx.lineTo(x, groundY + 6 + Math.sin(wx*0.011)*5 + Math.sin(wx*0.031+2)*3);
+  }
+  ctx.lineTo(W, H); ctx.lineTo(0, H); ctx.fill();
+  ctx.fillStyle = '#eef3fb'; ctx.fillRect(0, groundY, W, 4);
+
+  for (const h of G.houses) if (h.x - G.camX > -260 && h.x - G.camX < W + 260) drawHouse(h);
+
+  // zone marker + cone
+  if (G.gift && G.target && (G.phase === 'play') && !G.falling){
+    drawZoneMarker(G.target, G.gift.zone, G.gift.r, G.t);
+    const w = dropWindow();
+    if (w && w.hi > G.camX - 400 && w.lo < G.camX + W + 200) drawCone(w, G.t);
+  }
+  if (G.target && G.target.resolved === 'ok'){
+    ctx.save(); ctx.globalAlpha = 0.55;
+    ctx.fillStyle = 'rgba(140,255,170,0.15)';
+    ctx.beginPath(); ctx.arc(G.target.x + G.target.w/2 - G.camX, groundY - G.target.h, 14, 0, TAU); ctx.fill();
+    ctx.restore();
+  }
+
+  // gift trail
+  for (const gp of G.giftTrail){
+    ctx.globalAlpha = (1 - gp.t/0.5) * 0.45;
+    ctx.fillStyle = '#ffd27a'; ctx.beginPath(); ctx.arc(gp.x - G.camX, gp.y, 3, 0, TAU); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  // delivered gift resting in zone
+  if (G.target && G.target.resolved === 'ok' && G.target.deliverPos){
+    ctx.font = '26px "Apple Color Emoji","Segoe UI Emoji",serif'; ctx.textAlign = 'center';
+    ctx.save(); ctx.translate(G.target.deliverPos.x - G.camX, G.target.deliverPos.y + 6);
+    ctx.fillText(G.target.resolved === 'ok' ? (G.falling? ' ' : '') : '', 0, 0);
+    ctx.restore();
+  }
+  // rest gift icon at last delivered spot
+  if (lastDeliveredVis){
+    ctx.font = '26px "Apple Color Emoji","Segoe UI Emoji",serif'; ctx.textAlign = 'center';
+    ctx.fillText(lastDeliveredVis.e, lastDeliveredVis.x - G.camX, lastDeliveredVis.y);
+  }
+
+  // falling gift
+  if (G.falling){
+    ctx.save(); ctx.translate(G.falling.x - G.camX, G.falling.y); ctx.rotate(G.falling.rot);
+    ctx.font = '26px "Apple Color Emoji","Segoe UI Emoji",serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(G.falling.gift.e, 0, 0);
+    ctx.restore(); ctx.textBaseline = 'alphabetic';
+  }
+
+  // sleigh + reindeer
+  if (G.phase === 'play' || G.phase === 'doomed'){
+    const deerX1 = G.sleigh.x + 122, deerX2 = G.sleigh.x + 186, deerY1 = G.sleigh.y + 4, deerY2 = G.sleigh.y - 6;
+    const ph = G.t * 10;
+    // harness lines
+    ctx.strokeStyle = '#c9b98f'; ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(G.sleigh.x + 26 - G.camX, G.sleigh.y - 8);
+    ctx.quadraticCurveTo(deerX1 - 40 - G.camX, G.sleigh.y - 12, deerX1 + 20 - G.camX, deerY1 - 14);
+    ctx.moveTo(deerX1 + 30 - G.camX, deerY1 - 12); ctx.lineTo(deerX2 - 8 - G.camX, deerY2 - 10);
+    ctx.stroke();
+    if (G.phase === 'play'){
+      drawDeer(deerX1 - G.camX, deerY1 + Math.sin(ph)*2.5, ph, false);
+      drawDeer(deerX2 - G.camX, deerY2 + Math.sin(ph + 1.3)*2.5, ph + 0.9, false);
+    } else if (G.deer){
+      for (const d of G.deer) drawDeer(d.x - G.camX, d.y + Math.sin(G.t*16)*3, G.t*16, true);
+    }
+    drawSleigh(G.sleigh.x - G.camX, G.sleigh.y, G.sleigh.tilt, true);
+  }
+  if (G.phase === 'over' && G.boomShown !== false){ /* sleigh destroyed */ }
+
+  // particles
+  for (const p of particles){
+    const a = 1 - p.t / p.life;
+    if (p.ring){
+      ctx.strokeStyle = `rgba(255,217,160,${a})`; ctx.lineWidth = 4*a + 1;
+      ctx.beginPath(); ctx.arc(p.x - G.camX, p.y, p.t / p.life * 260, 0, TAU); ctx.stroke();
+      continue;
+    }
+    ctx.globalAlpha = a; ctx.fillStyle = p.col;
+    ctx.beginPath(); ctx.arc(p.x - G.camX, p.y, p.size * a, 0, TAU); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  // floats
+  for (const f of floats){
+    const a = 1 - f.t/1.4;
+    ctx.globalAlpha = a; ctx.fillStyle = f.col;
+    ctx.font = 'bold 17px ui-rounded, system-ui'; ctx.textAlign = 'center';
+    ctx.fillText(f.txt, f.x - G.camX, f.y - f.t * 28);
+  }
+  ctx.globalAlpha = 1; ctx.textAlign = 'left';
+
+  ctx.restore(); // shake
+
+  // foreground snow
+  ctx.fillStyle = '#fff';
+  for (const s of snow){ ctx.globalAlpha = s.a; ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, TAU); ctx.fill(); }
+  ctx.globalAlpha = 1;
+
+  // flashes
+  if (G.redFlash > 0){ ctx.fillStyle = `rgba(200,30,25,${G.redFlash*0.22})`; ctx.fillRect(0,0,W,H); }
+  if (G.flash > 0){ ctx.fillStyle = `rgba(255,244,200,${G.flash*0.35})`; ctx.fillRect(0,0,W,H); }
+
+  if (G.phase === 'play' || G.phase === 'doomed' || G.phase === 'boom' || G.phase === 'over') drawHUD(G.t);
+  if (G.paused && G.phase === 'play'){
+    ctx.fillStyle = 'rgba(4,8,20,0.55)'; ctx.fillRect(0,0,W,H);
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 42px ui-rounded, system-ui'; ctx.textAlign = 'center';
+    ctx.fillText('PAUSED', W/2, H/2); ctx.textAlign = 'left';
+  }
+  if (G.phase === 'menu') drawMenu();
+  if (G.phase === 'over') drawOver();
+}
+
+function drawTitleBanner(){
+  ctx.textAlign = 'center';
+  ctx.font = '900 clamp(56px,9vw,104px) ui-rounded, system-ui';
+  const gtx = ctx.createLinearGradient(0, H*0.3, 0, H*0.45);
+  gtx.addColorStop(0,'#ffe66d'); gtx.addColorStop(1,'#ff9a3d');
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  ctx.fillText('🎅 SLEIGHER 🦌', W/2 + 3, H*0.38 + 3);
+  ctx.fillStyle = gtx;
+  ctx.fillText('🎅 SLEIGHER 🦌', W/2, H*0.38);
+  ctx.textAlign = 'left';
+}
+function drawMenu(){
+  ctx.fillStyle = 'rgba(4,8,20,0.45)'; ctx.fillRect(0,0,W,H);
+  drawTitleBanner();
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 21px ui-rounded, system-ui';
+  ctx.fillText('Fly Santa’s sleigh over the sleeping town.', W/2, H*0.50);
+  ctx.fillStyle = '#cfe3ff'; ctx.font = '16px ui-rounded, system-ui';
+  ctx.fillText('Line up inside the glowing drop-vector cone and press SPACE to release each gift.', W/2, H*0.55);
+  ctx.fillText('Chimney · Front door · Back yard — every gift has its spot. Miss, and the house pays for it.', W/2, H*0.585);
+  ctx.fillStyle = '#ff9a8d';
+  ctx.fillText('Each lost gift drains 8% Christmas Spirit. At 0% the sleigh goes down in flames.', W/2, H*0.62);
+  const pulse = 0.6 + 0.4*Math.sin(G.t2*4);
+  ctx.fillStyle = `rgba(255,230,109,${pulse})`; ctx.font = 'bold 24px ui-rounded, system-ui';
+  ctx.fillText('PRESS  SPACE  TO  FLY', W/2, H*0.72);
+  ctx.fillStyle = '#8ea6cf'; ctx.font = '13px ui-rounded, system-ui';
+  ctx.fillText('▲/▼ or W/S: altitude · SPACE: release gift · M: mute · P: pause', W/2, H*0.78);
+  ctx.textAlign = 'left';
+}
+function drawOver(){
+  ctx.fillStyle = 'rgba(8,4,14,0.72)'; ctx.fillRect(0,0,W,H);
+  ctx.textAlign = 'center';
+  ctx.font = 'bold clamp(44px,7vw,72px) ui-rounded, system-ui'; ctx.fillStyle = '#ff5e4e';
+  ctx.fillText('SPIRIT  DRAINED', W/2, H*0.34);
+  ctx.font = 'bold 26px ui-rounded, system-ui'; ctx.fillStyle = '#fff';
+  ctx.fillText('The sleigh went down in a fireball. 💥', W/2, H*0.42);
+  ctx.font = '20px ui-rounded, system-ui'; ctx.fillStyle = '#cfe3ff';
+  ctx.fillText(`Gifts delivered: ${G.delivered}    ·    Missed: ${G.misses}    ·    Best streak: ${G.bestStreak}`, W/2, H*0.50);
+  ctx.font = 'bold 30px ui-rounded, system-ui'; ctx.fillStyle = '#ffe66d';
+  ctx.fillText('SCORE  ' + G.score, W/2, H*0.575);
+  const pulse = 0.6 + 0.4*Math.sin(G.t2*4);
+  ctx.fillStyle = `rgba(255,255,255,${pulse})`; ctx.font = 'bold 20px ui-rounded, system-ui';
+  ctx.fillText('Press ENTER / R to fly again', W/2, H*0.66);
+  ctx.textAlign = 'left';
+}
+
+// ---------- Input ----------
+const keys = { up:false, down:false };
+window.addEventListener('keydown', e => {
+  if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key)) e.preventDefault();
+  const k = e.key.toLowerCase();
+  if (k === 'arrowup' || k === 'w') keys.up = true;
+  if (k === 'arrowdown' || k === 's') keys.down = true;
+  if (e.code === 'Space' || k === ' '){
+    if (G && (G.phase === 'menu')){ startRun((Math.random()*1e9)|0); SND.startMusic(); }
+    else if (G && G.phase === 'over'){ startRun((Math.random()*1e9)|0); SND.startMusic(); }
+    else releaseGift();
+  }
+  if (k === 'enter' && G && G.phase === 'over'){ startRun((Math.random()*1e9)|0); SND.startMusic(); }
+  if (k === 'r'){ if (G && G.phase !== 'menu'){ startRun((Math.random()*1e9)|0); SND.startMusic(); } }
+  if (k === 'p' && G && G.phase === 'play') G.paused = !G.paused;
+  if (k === 'm'){ SND.muted = !SND.muted; }
+});
+window.addEventListener('keyup', e => {
+  const k = e.key.toLowerCase();
+  if (k === 'arrowup' || k === 'w') keys.up = false;
+  if (k === 'arrowdown' || k === 's') keys.down = false;
+});
+window.addEventListener('pointerdown', () => {
+  if (!G) return;
+  if (G.phase === 'menu' || G.phase === 'over'){ startRun((Math.random()*1e9)|0); SND.startMusic(); }
+});
+document.querySelectorAll('#tbtns button').forEach(b => {
+  const kd = b.dataset.k;
+  const dn = e => { e.preventDefault(); if (kd === 'drop') releaseGift(); else keys[kd] = true; };
+  const up = e => { e.preventDefault(); if (kd !== 'drop') keys[kd] = false; };
+  b.addEventListener('pointerdown', dn); b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up);
+});
+
+// delivered gift resting icon
+let lastDeliveredVis = null;
+const _resolveGift = resolveGift;
+resolveGift = function(ok, where, dist){
+  if (ok && G.falling) lastDeliveredVis = { e: G.falling.gift.e, x: G.falling.x, y: G.falling.y + 8 };
+  _resolveGift(ok, where, dist);
+};
+
+// ---------- Main loop ----------
+let lastTs = 0;
+function loop(ts){
+  const dt = Math.min(0.05, (ts - lastTs) / 1000 || 0.016); lastTs = ts;
+  G.t2 = (G.t2 || 0) + dt;
+  if (!G.paused) step(dt);
+  render();
+  requestAnimationFrame(loop);
+}
+
+resize();
+makeSnow();
+G = { phase: 'menu', t: 0, t2: 0, camX: 0, sleigh: {x:0,y:300,vy:0,tilt:0}, houses: [], spirit: 100, delivered: 0, misses: 0, score: 0, streak: 0, bestStreak: 0, shake: 0, flash: 0, redFlash: 0, paused: false, falling: null, gift: null, target: null, giftTrail: [], wind: 0, vx: 0, t0: 0 };
+lastDeliveredVis = null;
+
+// ---------- Test hooks ----------
+window.SLEIGH = {
+  step(dt){ step(dt); },
+  render(){ render(); },
+  reset(seed){ lastDeliveredVis = null; startRun(seed); },
+  toMenu(){ G = { phase:'menu', t:0, t2:0, camX:0, sleigh:{x:0,y:300,vy:0,tilt:0}, houses:[], spirit:100, delivered:0, misses:0, score:0, streak:0, bestStreak:0, shake:0, flash:0, redFlash:0, paused:false, falling:null, gift:null, target:null, giftTrail:[], wind:0, vx:0 }; },
+  setKey(k, v){ keys[k] = v; },
+  release(){ releaseGift(); },
+  window(){ const w = dropWindow(); if (!w) return null; return { lo: w.lo, hi: w.hi, t: w.t, tx: w.tx, ty: w.ty }; },
+  config: CONFIG,
+  state(){
+    if (!G) return null;
+    return {
+      phase: G.phase, spirit: G.spirit, delivered: G.delivered, misses: G.misses, score: G.score, streak: G.streak,
+      wind: G.wind, vx: G.vx,
+      sleigh: { x: G.sleigh.x, y: G.sleigh.y, vy: G.sleigh.vy },
+      gift: G.gift ? { name: G.gift.name, zone: G.gift.zone, r: G.gift.r } : null,
+      lastMiss: G.lastMiss || null,
+      target: G.target ? { x: G.target.x, w: G.target.w, resolved: G.target.resolved } : null,
+      falling: G.falling ? { x: G.falling.x, y: G.falling.y, inWindow: G.falling.inWindow } : null,
+      win: window.SLEIGH.window(),
+    };
+  },
+};
+window.addEventListener('error', e => { (window.__errs = window.__errs || []).push(String(e.message)); });
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

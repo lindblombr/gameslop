@@ -59,7 +59,7 @@ const SPAWN_DX = 8;
 
 const CONFIG = {
   g: 900, vyMax: 250, vyAcc: 620,
-  coneSlack: 0.82, famSlack: 1.35,
+  coneSlack: 0.82, famSlack: 2.05,
   spiritMiss: 8, spiritSkip: 4, spiritDeliver: 5,
   wantedPerMiss: 8, wantedDecay: 0.2, hitsMax: 20,   // −1% per 5 s = 0.2%/s
   famFull: 10, famPartial: 5, passLine: 60,
@@ -198,7 +198,30 @@ function newHouse(x, rng){
     winLit: 0.5 + rng()*0.5,
     yardTree: rng() < 0.6, treeX: x - 104 - rng()*30,
     porchLamp: rng() < 0.8,
+    deco: mkDeco(rng), bonus: false,
   };
+}
+function mkDeco(rng){
+  if (rng() < 0.2) return null;                                  // one in five keeps the scrooge look
+  const kind = rng();
+  return {
+    lights: kind < 0.34 ? 'white' : kind < 0.72 ? 'multi' : null,
+    density: 0.55 + rng()*0.45,
+    wreath: rng() < 0.55,
+    snowmen: rng() < 0.45 ? 1 + Math.floor(rng()*2) : 0,
+    reindeer: rng() < 0.35 ? 1 + Math.floor(rng()*2) : 0,
+    ph: rng()*6.283,
+    snowX: Array.from({length:4}, () => 0.08 + rng()*0.78),
+    reinX: Array.from({length:3}, () => 0.1 + rng()*0.8),
+  };
+}
+function decorateHome(h){                                       // the promised reward for a bonus home
+  if (!h.deco) h.deco = { lights:'multi', density:1, wreath:true, snowmen:2, reindeer:1, ph:1.2,
+                          snowX:[0.15,0.4,0.62,0.85], reinX:[0.25,0.7,0.5] };
+  h.deco.lights = h.deco.lights || 'multi';
+  h.deco.density = 1; h.deco.wreath = true;
+  h.deco.snowmen = Math.max(h.deco.snowmen, 2); h.deco.reindeer = Math.max(h.deco.reindeer, 1);
+  h.decoFull = true;
 }
 function newObstacle(type, x, cfg, rng){
   if (type === 'tree'){
@@ -269,10 +292,14 @@ function startLevel(n, spiritVal, keepScore){
     deer: null, crashSite: null, bannerT: 0, winNull: null, spdMul: 1, spdTgt: 1,
     cars: [], carBag: [],
     wanted: 0, hits: 0, pursuit: [], shots: [], hitCd: 0,
-    planes: [], lastPlaneX: 0, tut: null,
+    planes: [], lastPlaneX: 0, tut: null, gotSpiritAward: false,
   };
   G.vx = G.cfg.speed;
   genStructures(2800);
+  const cand = G.houses.filter(hh => hh.x > 1800 && hh.x < 9000);
+  const bh = cand.length ? cand[Math.floor(rng()*cand.length)] : (G.houses[0] || null);
+  if (bh){ bh.bonus = true; if (!bh.deco) bh.deco = mkDeco(rng) || { lights:'multi', density:0.8, wreath:true, snowmen:1, reindeer:0, ph:0, snowX:[0.2,0.5,0.8,0.35], reinX:[0.3,0.6,0.45] }; }
+  G.gotSpiritAward = false;
   pickTarget();
   particles = []; floats = []; deliveredVis = [];
   G.bannerT = G.t;
@@ -283,12 +310,15 @@ function startRun(){
 }
 
 // ---------- TRAINING SCHOOL (tutorial level, chosen from the menu) ----------
+const tutIsMobile = () => !!(window.__TUT_FORCE_COARSE || (window.matchMedia && window.matchMedia('(pointer:coarse)').matches) || (navigator.userAgentData && navigator.userAgentData.mobile));
 const TUT = { FLY:0, DROP:1, SPD:2, AIR:3, GND:4, WANT:5, DONE:6 };
 const TUT_MSG = [
-  ['WELCOME ABOARD', 'fly with \u25B2/\u25BC (W/S, or the thumb pad on phones) \u2014 first lesson coming up\u2026'],
-  ['YOUR FIRST DROP', 'watch the cone \u2014 release (SPACE / DROP button) inside the green zone'],
-  ['TRICKY DROP \u2014 SLOW FIRST', '\u25C0 (or A / pad left) halves your speed over 1.5s \u00B7 slower = a longer, wider window'],
-  ['THIS HOME WANTS TWO', 'slow down, then DROP twice before you pass the zone \u2014 the cone is generous there'],
+  ['WELCOME ABOARD', () => tutIsMobile() ? 'tilt the thumb pad on your LEFT screen side up/down to fly \u2014 first lesson coming up\u2026'
+                                    : 'press \u25B2/\u25BC (or W/S) to climb and dive \u2014 first lesson coming up\u2026'],
+  ['YOUR FIRST DROP', () => tutIsMobile() ? 'watch the cone \u2014 tap the DROP button on your RIGHT when the sleigh is inside it'
+                                    : 'watch the cone \u2014 press SPACE to release when the sleigh is inside it'],
+  ['TRICKY DROP \u2014 SLOW & DOUBLE', () => tutIsMobile() ? 'press LEFT on the pad to halve speed (1.5s) \u00B7 slower = wider cones \u00B7 TWO gifts here: drop in BOTH gold cones, each stays live while it\u2019s ahead of you'
+                                    : 'press \u25C0 (or A) to halve speed over 1.5s \u00B7 slower = wider cones \u00B7 TWO gifts here: drop in BOTH gold cones, each stays live while it\u2019s ahead of you'],
   ['DODGE THE AIR TRAFFIC', 'traffic crosses at YOUR altitude \u2014 climb or dive EARLY and hold it'],
   ['ROOFS AND POLES', 'climb over pines and towers; the high lane is yours \u2014 no touching'],
   ['THE LAW', 'drop SHORT on the house ahead, on purpose \u2014 a miss damages the home and wakes the locals'],
@@ -365,6 +395,7 @@ function tutWantedDemo(){
 function tutRetryDrop(){
   const h = G.target;
   SND.crash();
+  if (G.tut) G.tut.retry = true;   // renders the TRY AGAIN banner via tutStage + visible to tests
   if (h){ h.resolved = null; h.fam = null; G.sleigh.x = Math.max(0, h.x - 1150); }
   G.target = null; G.gift = null; G.queue = null; G.fam = null; G.fallings.length = 0;
   G.bagLeft = (G.tut && G.tut.stage === TUT.SPD) ? 2 : 1; G.spirit = 100;
@@ -384,9 +415,9 @@ function drawTutBanner(){
     ctx.fillStyle = 'rgba(4,10,8,0.78)'; ctx.fillRect(0,0,W,H);
     ctx.fillStyle = '#8dff8d'; ctx.font = 'bold 30px system-ui';
     ctx.fillText('TRAINING COMPLETE \u2014 YOU\u2019RE READY', W/2, H*0.36);
-    ctx.fillStyle = '#cdd8ef'; ctx.font = '15px system-ui';
-    ctx.fillText('You nailed the drop, dodged traffic, cleared the rooftops and watched the law cool off.', W/2, H*0.36+30);
-    ctx.fillText('In real levels: a miss is \u22128% spirit and +8% WANTED \u2014 it fades 1% every 5 seconds.', W/2, H*0.36+54);
+    ctx.fillStyle = '#cdd8ef';
+    fitText('You nailed the drop, dodged traffic, cleared the rooftops and watched the law cool off.', W/2, H*0.36+30, (p)=>p+'px system-ui', 15, Math.min(W-30, 900), 10);
+    fitText('In real levels: a miss is \u22128% spirit and +8% WANTED \u2014 it fades 1% every 5 seconds.', W/2, H*0.36+54, (p)=>p+'px system-ui', 15, Math.min(W-30, 900), 10);
     ctx.fillStyle = Math.sin(G.t2*5) > 0 ? '#ffd23d' : '#fff'; ctx.font = 'bold 18px system-ui';
     ctx.fillText('ENTER OR TAP \u2014 LEVEL 1: ' + levelCfg(1).name, W/2, H*0.62);
     ctx.fillStyle = '#7a87ad'; ctx.font = '13px system-ui';
@@ -394,7 +425,7 @@ function drawTutBanner(){
     ctx.restore(); return;
   }
   const m = TUT_MSG[T.stage];
-  let sub = m[1];
+  let sub = typeof m[1] === 'function' ? m[1]() : m[1];
   if (T.stage === TUT.AIR) sub += ' \u00B7 ' + Math.max(0, Math.ceil(16 - T.t)) + 's';
   if (T.stage === TUT.GND) sub += ' \u00B7 ' + Math.max(0, Math.round((T.endX - G.sleigh.x)/50)*50) + 'px to go';
   if (T.stage === TUT.WANT && T.missT !== undefined) sub = 'WATCH the WANTED pill (right) cool off \u2014 the cruiser gives up';
@@ -403,11 +434,11 @@ function drawTutBanner(){
   ctx.fillStyle = 'rgba(8,10,24,0.86)';
   ctx.strokeStyle = '#ffd23d'; ctx.lineWidth = 1.5;
   ctx.beginPath(); ctx.rect(bx, by, bw, bh); ctx.fill(); ctx.stroke();
-  ctx.fillStyle = '#ffd23d'; ctx.font = 'bold 15px system-ui';
+  ctx.fillStyle = '#ffd23d';
   if (T.stage === TUT.SPD && T.slowed) sub += ' \u00B7 nice \u2014 hold it and drop twice';
-  ctx.fillText('TRAINING ' + (T.stage+1) + '/' + TUT_MSG.length + ' \u2014 ' + m[0], W/2, by + 24);
-  ctx.fillStyle = '#cdd8ef'; ctx.font = '13px system-ui';
-  ctx.fillText(sub, W/2, by + 46);
+  fitText('TRAINING ' + (T.stage+1) + '/' + TUT_MSG.length + ' \u2014 ' + m[0], W/2, by + 24, (p)=>'bold '+p+'px system-ui', 15, bw, 10);
+  ctx.fillStyle = '#cdd8ef';
+  fitText(sub, W/2, by + 46, (p)=>p+'px system-ui', 13, bw, 8.5);
   ctx.restore();
 }
 
@@ -460,7 +491,7 @@ function pickTarget(){
     const tx = Math.max(zonePos(h,'door').x, zonePos(h,'yard').x);
     if (tx > G.sleigh.x + 260){
       let n = 1;
-      if (G.bagLeft >= 2 && G.rng() < G.cfg.mult) n = G.rng() < 0.72 ? 2 : 3;
+      if (G.bagLeft >= 2 && (h.bonus || G.rng() < G.cfg.mult)) n = h.bonus ? 3 : (G.rng() < 0.72 ? 2 : 3);
       n = Math.min(n, G.bagLeft);
       if (G.tut && G.tut.forceFam) n = Math.min(G.tut.forceFam, G.bagLeft);
       const zones = ['chimney','door','yard'];
@@ -510,9 +541,17 @@ function arcBlocked(x0, gy, vx, vy0, wv, g, t, segs){
   }
   return false;
 }
-function structSegs(){
+function fitText(txt, cx, y, fontFmt, px0, maxW, pxMin){   // fontFmt(px) -> font string; shrinks until the line fits
+  let px = px0;
+  ctx.font = fontFmt(px);
+  while (px > pxMin && ctx.measureText(txt).width > maxW - 16){ px -= 0.5; ctx.font = fontFmt(px); }
+  ctx.fillText(txt, cx, y);
+  return px;
+}
+function structSegs(skipHouse){
   const segs = [];
   for (const h of G.houses){
+    if (h === skipHouse) continue;
     const wl = h.x - 8, wr = h.x + h.w + 8, wt = groundY - h.h;
     const ax = h.x + h.w/2, apexY = wt - h.roofH;
     let dx = ax - wl, dy = apexY - wt; segs.push({ax:wl, ay:wt, bx:ax, by:apexY, nx:dy, ny:-dx});
@@ -526,10 +565,11 @@ function structSegs(){
   return segs;
 }
 
-function dropWindow(){
-  G.winNull = null;
-  if (!G.target || !G.gift || !G.queue) { G.winNull = 'no-target'; return null; }
-  const z = zonePos(G.target, G.gift.zone);
+function dropWindow(){ return dropWindowFor(G.queue && G.queue.length ? G.queue[0] : null); }
+function dropWindowFor(q){
+  if (!q) { G.winNull = 'no-target'; return null; }
+  if (!G.target || !G.queue) { G.winNull = 'no-target'; return null; }
+  const z = zonePos(G.target, q.zone);
   const gy = G.sleigh.y + 22;
   const depth = z.y - gy;
   if (depth <= 10) { G.winNull = 'depth'; return null; }
@@ -537,15 +577,31 @@ function dropWindow(){
   const t = (-vy0 + Math.sqrt(Math.max(0, vy0*vy0 + 2*g*depth))) / g;
   const dx = G.vx * t + 0.5 * G.wind * t * t + SPAWN_DX;
   const x0 = G.sleigh.x + SPAWN_DX;
-  if (arcBlocked(x0, gy, G.vx, vy0, G.wind, g, t, structSegs())){ G.winNull = 'blocked'; return null; }
+  const famEntry = !!(G.queue && G.queue.length > 1);
+  if (arcBlocked(x0, gy, G.vx, vy0, G.wind, g, t, structSegs(famEntry ? G.target : null))){ G.winNull = 'blocked'; return null; }
   const slack = (G.queue && G.queue.length > 1) ? CONFIG.famSlack : CONFIG.coneSlack;
-  const hw = G.gift.r * slack;
+  const hw = q.gift.r * slack;
   return { lo: z.x - dx - hw, hi: z.x - dx + hw, t, tx: z.x, ty: z.y, gy };
 }
 
 function releaseGift(){
   if (!G || G.phase !== 'play' || G.paused) return;
   if (!G.gift || !G.queue || !G.queue.length){ SND.tone(300,200,0.12,'square',0.06); return; }
+  if (G.queue.length > 1){
+    for (let qi = 0; qi < G.queue.length; qi++){
+      const wq = dropWindowFor(G.queue[qi]);
+      if (wq && G.sleigh.x >= wq.lo && G.sleigh.x <= wq.hi){
+        const e = G.queue.splice(qi, 1)[0];
+        G.fallings.push({ x: G.sleigh.x + SPAWN_DX, y: G.sleigh.y + 22,
+          vx: G.vx, vy: G.sleigh.vy, gift: e.gift, zone: e.zone, house: G.target, fam: G.fam,
+          rot: 0, vrot: (G.rng()*2-1)*5, trail: [], inWindow: true,
+          win: {lo:wq.lo, hi:wq.hi, tx:wq.tx, ty:wq.ty},
+          relX: G.sleigh.x, relY: G.sleigh.y, relVy: G.sleigh.vy });
+        if (qi === 0) G.gift = G.queue.length ? G.queue[0].gift : null;
+        SND.whoosh(); return;
+      }
+    }
+  }
   const w = dropWindow();
   if (G.tut && G.tut.stage === TUT.SPD && !G.tut.hinted){
     const base = Math.min(340, G.cfg.speed + G.delivered * 2.4);
@@ -583,6 +639,15 @@ function spawnCracks(h, x, y, n, rng){
 function addSpirit(v){ G.spirit = clamp(G.spirit + v, 0, 100); }
 function finishFamily(){
   const fam = G.fam, h = G.target;
+  if (h && h.bonus && fam.signed >= fam.total && !h.bonusDone){
+    h.bonusDone = true;
+    decorateHome(h);
+    addSpirit(20); G.score += 500; G.flash = 0.25;
+    G.gotSpiritAward = true;
+    floats.push({x: h.x + h.w/2, y: groundY - h.h - 56, txt: '\uD83C\uDFC6 RAISING SPIRITS! +20% SPIRIT \u00B7 +500 \u00B7 HOME FULLY DECORATED', col: '#ffe66d', t: 0});
+    burst(h.x + h.w/2, groundY - h.h - 20, 42, ['#ffe66d','#8dff8d','#ff5a4a','#ffffff','#7ad7ff'], 260);
+    SND.famJingle();
+  }
   if (!fam) return;
   if (fam.missed === 0 && fam.signed > 0){
     addSpirit(CONFIG.famFull);
@@ -618,7 +683,6 @@ function resolveGift(f, ok, where, dist){
     if (!f.fam){ tutRetryDrop(); return; }
     if (ok){
       f.fam.signed++; f.fam.done++;
-      h.resolved = h.resolved || 'ok';
       SND.deliver(dist !== undefined && dist <= f.gift.r * 0.35);
       burst(f.x, f.y, 16, ['#ffe66d','#8dff8d','#ffffff'], 180);
       if (f.fam.done >= f.fam.total){
@@ -652,7 +716,6 @@ function resolveGift(f, ok, where, dist){
       if (h === G.target){ G.target = null; G.gift = null; G.queue = null; pickTarget(); }
     } else {
       f.fam.signed++; f.fam.done++;
-      h.resolved = h.resolved || 'ok';
       burst(f.x, f.y, 18, ['#ffe66d','#8dff8d','#ffffff'], 180);
       SND.deliver(perfect);
       if (G.queue.length === 0 && f.fam.done >= f.fam.total) { finishFamily(); return; }
@@ -681,7 +744,6 @@ function resolveGift(f, ok, where, dist){
     if (f.fam){
       if (f.fam.final) return;               // family already finalized by a skip
       f.fam.missed++; f.fam.done++;
-      h.resolved = h.resolved || 'fail';
       if (G.queue.length === 0 && f.fam.done >= f.fam.total){ finishFamily(); if (G.spirit <= 0) beginDoom('YOUR CHRISTMAS SPIRIT RAN DRY'); return; }
     } else {
       h.resolved = h.resolved || 'fail';
@@ -988,12 +1050,13 @@ function step(dt){
       if (f.trail.length > 40) f.trail.shift();
 
       const h = f.house, z = zonePos(h, f.zone);
+      const tol = f.gift.r * (f.fam ? CONFIG.famSlack : 1);
       if (f.zone === 'chimney'){
-        if (f.y + 12 >= z.y && py + 12 < z.y + 30 && Math.abs(f.x - z.x) <= f.gift.r){
+        if (f.y + 12 >= z.y && py + 12 < z.y + 30 && Math.abs(f.x - z.x) <= tol){
           f.y = z.y - 12; resolveGift(f, true, 'DOWN THE CHIMNEY', Math.abs(f.x - z.x)); done = true; continue;
         }
       } else {
-        if (f.y + gr >= groundY && Math.abs(f.x - z.x) <= f.gift.r){
+        if (f.y + gr >= groundY && Math.abs(f.x - z.x) <= tol){
           f.y = groundY - gr; resolveGift(f, true, f.zone==='door'?'IN THE MAILBOX':'IN THE BACK YARD', Math.abs(f.x - z.x)); done = true; continue;
         }
       }
@@ -1014,6 +1077,9 @@ function step(dt){
           spawnCracks(hh, f.x, ry, 4, G.rng);
           burst(f.x, ry, 18, ['#e8ecf5','#b9c3d6','#ff8f6b'], 160);
           if (hh !== h && !hh.resolved) hh.resolved = 'fail';
+          if (f.fam && f.inWindow && hh === f.house && f.zone === 'chimney' && Math.abs(f.x - z.x) <= tol){
+            f.y = z.y - 12; resolveGift(f, true, 'SNAGGED ON THE ROOF \u2014 CLOSE ENOUGH', Math.abs(f.x - z.x)); done = true; continue;
+          }
           resolveGift(f, false, 'CRASHED ON A ROOF'); done = true; break;
         }
       }
@@ -1132,6 +1198,60 @@ function drawSky(o){
   ctx.fillStyle = (Math.sin(G.t2*5+2) > 0) ? '#ff3b30' : '#5a1d19';
   ctx.beginPath(); ctx.arc(o.x+o.w*0.5, o.topY-36, 3.2, 0, TAU); ctx.fill();
 }
+function drawDeco(h, x, w, top){
+  const d = h.deco;
+  if (!d || h.resolved === 'fail') return;
+  const eaveY = top;
+  if (d.lights){
+    const n = Math.max(4, Math.floor(w / (13 - 5*d.density)));
+    const cols = ['#ff5a4a','#4ad7ff','#ffe66d','#8dff8d','#c890ff'];
+    for (let i = 0; i < n; i++){
+      const u = i/(n-1);
+      const px = x + u*w;
+      const py = eaveY - (1 - Math.abs(u - 0.5)*2) * h.roofH*0.92 + 3;
+      const lit = Math.sin(G.t2*3.2 + d.ph + i*1.7) > -0.45;
+      ctx.fillStyle = d.lights === 'white' ? (lit ? '#ffffff' : '#8fa0b8') : cols[i % cols.length];
+      ctx.globalAlpha = lit ? 1 : 0.45;
+      ctx.beginPath(); ctx.arc(px, py, 2.1, 0, TAU); ctx.fill();
+      if (lit && (h.decoFull || d.density > 0.85)){ ctx.globalAlpha = 0.25; ctx.beginPath(); ctx.arc(px, py, 4.6, 0, TAU); ctx.fill(); }
+    }
+    ctx.globalAlpha = 1;
+  }
+  if (d.wreath){
+    const wx = x + w - 20, wy = groundY - 26;
+    ctx.strokeStyle = '#1f6b3a'; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(wx, wy, 7, 0, TAU); ctx.stroke();
+    ctx.strokeStyle = '#d22f2f'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(wx-4, wy+7); ctx.lineTo(wx, wy+4); ctx.lineTo(wx+4, wy+7); ctx.stroke();
+  }
+  if (d.reindeer){
+    for (let i = 0; i < d.reindeer && i < 3; i++){
+      const rx = x + w*d.reinX[i] + 8, ry = groundY;
+      ctx.strokeStyle = '#6b4a2f'; ctx.lineWidth = 1.6;
+      for (const sx of [-3, 3]){ ctx.beginPath(); ctx.moveTo(rx+sx, ry-12); ctx.lineTo(rx+sx, ry); ctx.stroke(); }
+      ctx.fillStyle = '#7a5233';
+      ctx.beginPath(); ctx.ellipse(rx, ry-15, 9, 5.5, 0, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.arc(rx+9, ry-21, 3.6, 0, TAU); ctx.fill();
+      ctx.strokeStyle = '#5c3f26'; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.moveTo(rx+10, ry-24); ctx.lineTo(rx+13, ry-30); ctx.moveTo(rx+13, ry-30); ctx.lineTo(rx+16, ry-32);
+      ctx.moveTo(rx+8, ry-24); ctx.lineTo(rx+9, ry-31); ctx.moveTo(rx+9, ry-31); ctx.lineTo(rx+12, ry-34); ctx.stroke();
+      ctx.fillStyle = '#ff4444'; ctx.beginPath(); ctx.arc(rx+13, ry-20.5, 1.8, 0, TAU); ctx.fill();
+    }
+  }
+  if (d.snowmen){
+    for (let i = 0; i < d.snowmen && i < 4; i++){
+      const sx = x + w*d.snowX[i], sy = groundY;
+      ctx.fillStyle = '#f4f8ff';
+      ctx.beginPath(); ctx.arc(sx, sy-7, 7, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.arc(sx, sy-18, 5, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#20242e';
+      ctx.beginPath(); ctx.arc(sx-1.6, sy-19, 0.9, 0, TAU); ctx.arc(sx+1.8, sy-19, 0.9, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#ff8c3d';
+      ctx.beginPath(); ctx.moveTo(sx, sy-18); ctx.lineTo(sx+5, sy-17); ctx.lineTo(sx, sy-16.2); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#d22f2f'; ctx.fillRect(sx-5, sy-22.5, 10, 2.4); ctx.fillRect(sx-3, sy-27, 6, 5);
+    }
+  }
+}
 function drawHouse(h){
   const x = h.x, w = h.w, ht = h.h, top = groundY - ht;
   ctx.fillStyle = h.wall; ctx.fillRect(x, top, w, ht);
@@ -1219,6 +1339,11 @@ function drawHouse(h){
     ctx.strokeStyle = 'rgba(40,26,16,0.9)'; ctx.lineWidth = 1.6; ctx.strokeRect(wx, wy, 16, 18);
     ctx.beginPath(); ctx.moveTo(wx+8, wy); ctx.lineTo(wx+8, wy+18); ctx.moveTo(wx, wy+9); ctx.lineTo(wx+16, wy+9); ctx.stroke();
   }
+  if (h.bonus && !h.bonusDone){                                    // gold star marking the 3-gift bonus home
+    ctx.fillStyle = '#ffd23d'; ctx.font = 'bold 16px system-ui'; ctx.textAlign = 'center';
+    ctx.fillText('\u2B50', x + w/2, top - h.roofH - 10); ctx.textAlign = 'left';
+  }
+  drawDeco(h, x, w, top);
   if (h.yardTree){
     const tx = h.treeX - h.x;
     ctx.fillStyle = '#4a3121'; ctx.fillRect(x+tx-3, groundY-26, 6, 26);
@@ -1242,6 +1367,17 @@ function drawZoneMarker(){
     ctx.fillText('⚡ RAPID ×' + G.queue.length, z.x, z.y - 54);
   }
 }
+function drawFamilyMarkers(){
+  if (!G.queue || G.queue.length < 2 || !G.target) return;
+  ctx.textAlign = 'center'; ctx.font = 'bold 13px system-ui';
+  for (let qi = 1; qi < G.queue.length; qi++){
+    const q = G.queue[qi], z = zonePos(G.target, q.zone);
+    ctx.globalAlpha = 0.5 + 0.3*Math.sin(G.t2*6 + qi*1.7);
+    ctx.fillStyle = '#ffd23d';
+    ctx.fillText('\u2728', z.x, z.y - (q.zone === 'chimney' ? 46 : 24));
+    ctx.globalAlpha = 1;
+  }
+}
 function drawCone(){
   const w = dropWindow();
   if (!w || !G.gift) return;
@@ -1258,6 +1394,18 @@ function drawCone(){
   ctx.closePath(); ctx.fill();
   ctx.strokeStyle = `rgba(${col[0]},${col[1]},${col[2]},0.85)`; ctx.lineWidth = 2;
   ctx.setLineDash([6,5]); ctx.stroke(); ctx.setLineDash([]);
+  if (G.queue && G.queue.length > 1){                                  // honest preview cones for the upcoming gifts
+    for (let qi = 1; qi < G.queue.length; qi++){
+      const q = G.queue[qi], wq = dropWindowFor(q);
+      if (!wq || wq.hi < G.sleigh.x - 40) continue;
+      const pcx = G.sleigh.x + SPAWN_DX;
+      ctx.globalAlpha = 0.34 + 0.12*Math.sin(G.t2*5 + qi);
+      ctx.strokeStyle = 'rgba(255,210,61,0.85)';
+      ctx.beginPath(); ctx.moveTo(pcx, wq.gy + 8);
+      ctx.lineTo(wq.tx - q.gift.r*1.8, wq.ty); ctx.lineTo(wq.tx + q.gift.r*1.8, wq.ty);
+      ctx.closePath(); ctx.stroke(); ctx.globalAlpha = 1;
+    }
+  }
   // honest preview arc if released now
   ctx.strokeStyle = inW ? 'rgba(141,255,141,0.9)' : 'rgba(255,122,110,0.9)';
   ctx.lineWidth = 1.6; ctx.beginPath();
@@ -1835,14 +1983,18 @@ function drawHUD(){
   }
 }
 function tutBtnRect(W, H){
-  const compact = H < 560;
-  if (compact) return { x: W/2 - Math.min(280, W/2 - 10), y: H*0.21 + 108*clamp(W/700, 0.62, 1.25)*0.72 + 117, w: Math.min(560, W - 20), h: 28 };
-    const w = Math.min(560, W - 20);
-  return { x: W/2 - w/2, y: H*0.815 - 18, w: w, h: 30 };
+  const k0 = clamp(W/700, 0.62, 1.25);
+  const nonCompactFits = (H*0.815 - 18) >= (H*0.30 + 108*k0 + 66 + 7*22 + 14);
+  const compact = H < 560 || !nonCompactFits;
+  if (!compact) { const w = Math.min(560, W - 20); return { x: W/2 - w/2, y: H*0.815 - 18, w: w, h: 30 }; }
+  const k = k0 * 0.72, logoY = H*0.21;
+  const w = Math.min(560, W - 20);
+  return { x: W/2 - w/2, y: logoY + 108*k + 56 + 3*17 + 16, w: w, h: 28 };
 }
 function drawMenu(){
   ctx.fillStyle = 'rgba(4,6,18,0.72)'; ctx.fillRect(0,0,W,H);
-  const compact = H < 560;
+  const R0 = tutBtnRect(W, H);
+  const compact = R0.h === 28;
   const k = clamp(W/700, 0.62, 1.25) * (compact ? 0.72 : 1);
   const logoY = compact ? H*0.21 : H*0.30;
   drawSlayerLogo(W/2, logoY, k, true);
@@ -1853,23 +2005,24 @@ function drawMenu(){
     '\u25B2/\u25BC or W/S \u2014 altitude \u00B7 \u25C0/\u25B6 or A/D \u2014 half / double speed',
     'SPACE \u2014 release gift \u00B7 each level = one bag of gifts',
     'Drop in the cone: \uD83C\uDF81 delivered +5% \u00B7 missed \u22128% \u00B7 never delivered \u22124%',
-    '\u26A1 Some homes want 2\u20133 gifts \u2014 tap again fast, the cone is wider there',
+    '\u26A1 Some homes want 2\u20133 gifts \u2014 slow down, every gold cone is its own wider window',
     'Climb over pines, cell towers and skyscrapers \u2014 hit one and the run ends',
     'Shared airspace: \uD83D\uDE81 helis, jets, dreamliners & jumbos never yield \u2014 chevrons warn you',
+    'Decorate the \u2B50 bonus home with 3 gifts in the cones for a Raising Spirits bonus',
     'Finish the bag with spirit above 60% to clear the level',
   ];
   const lines = compact ? allLines.slice(0, 3) : allLines;
   const tStart = logoY + 108*k + (compact ? 56 : 66);
   const step = compact ? 17 : 22;
-  ctx.fillStyle = '#aebadf'; ctx.font = (compact ? '11.5px system-ui' : '13px system-ui');
-  lines.forEach((L,i)=>ctx.fillText(L, W/2, tStart + i*step));
-  window.TUTBTN = tutBtnRect(W, H);
+  ctx.fillStyle = '#aebadf';
+  lines.forEach((L,i)=>fitText(L, W/2, tStart + i*step, (p)=>p+'px system-ui', compact ? 11.5 : 13, W - 24, 8));
+  window.TUTBTN = R0;
   ctx.fillStyle = 'rgba(10,26,38,0.9)';
   ctx.strokeStyle = Math.sin(G.t2*4) > -0.3 ? '#7ad7ff' : '#3d5a75';
   ctx.lineWidth = 1.5;
   ctx.beginPath(); ctx.rect(window.TUTBTN.x, window.TUTBTN.y, window.TUTBTN.w, window.TUTBTN.h); ctx.fill(); ctx.stroke();
-  ctx.fillStyle = '#7ad7ff'; ctx.font = 'bold ' + (compact ? 13 : 15) + 'px system-ui';
-  ctx.fillText('T OR TAP HERE \u2014 TRAINING SCHOOL (NEW PILOTS)', W/2, window.TUTBTN.y + (compact ? 19 : 20));
+  ctx.fillStyle = '#7ad7ff';
+  fitText('T OR TAP HERE \u2014 TRAINING SCHOOL (NEW PILOTS)', W/2, window.TUTBTN.y + (compact ? 19 : 20), (p)=>'bold '+p+'px system-ui', compact ? 13 : 15, window.TUTBTN.w, 9);
   ctx.fillStyle = Math.sin(G.t2*5) > 0 ? '#ffd23d' : '#fff';
   ctx.font = 'bold ' + (compact ? 17 : 20) + 'px system-ui';
   ctx.fillText('SPACE OR TAP TO FLY', W/2, window.TUTBTN.y + window.TUTBTN.h + (compact ? 26 : 30));
@@ -1896,6 +2049,8 @@ function drawLevelClear(){
   ctx.fillText('LEVEL ' + G.level + ' CLEARED — NICE LIST', W/2, H*0.46);
   ctx.fillStyle = '#cdd8ef'; ctx.font = '15px system-ui';
   ctx.fillText('Spirit ' + Math.round(G.spirit) + '% carries into the next night · SCORE ' + G.score, W/2, H*0.46 + 30);
+  if (G.gotSpiritAward){ ctx.fillStyle = '#ffe66d'; ctx.font = 'bold 15px system-ui';
+    ctx.fillText('\uD83C\uDFC6 RAISING SPIRITS \u2014 the bonus home shines with 3 gifts delivered', W/2, H*0.46 + 56); }
   ctx.fillStyle = Math.sin(G.t2*5) > 0 ? '#ffd23d' : '#fff';
   ctx.font = 'bold 18px system-ui';
   ctx.fillText('ENTER OR TAP — LEVEL ' + (G.level+1) + ': ' + levelCfg(G.level+1).name, W/2, H*0.60);
@@ -1935,7 +2090,7 @@ function render(){
     drawHouse(h);
   }
   drawRoadCars();
-  drawZoneMarker();
+  drawZoneMarker(); drawFamilyMarkers();
   if (G.phase === 'play' && !G.paused) drawCone();
   drawFalling();
   drawParticles();
@@ -2101,7 +2256,7 @@ window.SLEIGH = {
                     .map(o => [Math.round(o.hitX1), Math.round(o.hitX2), Math.round(o.hitTop)]) }; },
   setKey(k,v){ keys[k] = !!v; },
   release(){ releaseGift(); },
-  window(){ return dropWindow(); },
+  window(){ return dropWindow(); }, windowFor(q){ return dropWindowFor(q); },
   enter(){ enterAction(); },
   dbg(){ return { lastFloats: floats.slice(-3), parts: particles.length }; },
   g(){ return G; },   // harness hook

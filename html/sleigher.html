@@ -40,6 +40,7 @@ function resize(){
   cvs.width = Math.round(W * DPR); cvs.height = Math.round(H * DPR);
   cvs.style.width = W + 'px'; cvs.style.height = H + 'px';
   groundY = H - 56;
+  window.TUTBTN = tutBtnRect(W, H);   // live before the first painted frame
   if (G && G.sleigh) G.sleigh.y = clamp(G.sleigh.y, 70, groundY - 20);
 }
 window.addEventListener('resize', resize);
@@ -268,7 +269,7 @@ function startLevel(n, spiritVal, keepScore){
     deer: null, crashSite: null, bannerT: 0, winNull: null, spdMul: 1, spdTgt: 1,
     cars: [], carBag: [],
     wanted: 0, hits: 0, pursuit: [], shots: [], hitCd: 0,
-    planes: [], lastPlaneX: 0,
+    planes: [], lastPlaneX: 0, tut: null,
   };
   G.vx = G.cfg.speed;
   genStructures(2800);
@@ -280,6 +281,136 @@ function startRun(){
   G = null;
   startLevel(1, 100, 0);
 }
+
+// ---------- TRAINING SCHOOL (tutorial level, chosen from the menu) ----------
+const TUT = { FLY:0, DROP:1, SPD:2, AIR:3, GND:4, WANT:5, DONE:6 };
+const TUT_MSG = [
+  ['WELCOME ABOARD', 'fly with \u25B2/\u25BC (W/S, or the thumb pad on phones) \u2014 first lesson coming up\u2026'],
+  ['YOUR FIRST DROP', 'watch the cone \u2014 release (SPACE / DROP button) inside the green zone'],
+  ['TRICKY DROP \u2014 SLOW FIRST', '\u25C0 (or A / pad left) halves your speed over 1.5s \u00B7 slower = a longer, wider window'],
+  ['THIS HOME WANTS TWO', 'slow down, then DROP twice before you pass the zone \u2014 the cone is generous there'],
+  ['DODGE THE AIR TRAFFIC', 'traffic crosses at YOUR altitude \u2014 climb or dive EARLY and hold it'],
+  ['ROOFS AND POLES', 'climb over pines and towers; the high lane is yours \u2014 no touching'],
+  ['THE LAW', 'drop SHORT on the house ahead, on purpose \u2014 a miss damages the home and wakes the locals'],
+];
+window.TUTBTN = null;
+function startTutorial(){
+  SND.ensure();
+  startLevel(1, 100, 0);
+  G.tut = { stage: TUT.FLY, t: 0, retry: false, endX: 0, spawned: 0, missT: undefined };
+  G.cfg = Object.assign({}, G.cfg, { mult: 0, planeP: 0, gapMin: 2000, gapRange: 0 });
+  tutStage(TUT.FLY, 'TRAINING SCHOOL \u2014 listen to the banner at the bottom');
+  SND.startMusic();
+}
+function tutClearWorld(){
+  G.houses.length = 0; G.obstacles.length = 0; G.planes.length = 0;
+  G.pursuit.length = 0; G.shots.length = 0; G.fallings.length = 0;
+  G.target = null; G.gift = null; G.queue = null; G.fam = null;
+  G.bagLeft = 0; G.wanted = 0; G.hits = 0;
+  G.sleigh.vy = 0; G.sleigh.y = 150;
+  G.camX = G.sleigh.x - 260; G.genUpTo = G.sleigh.x + 3400;
+}
+function tutHouseAt(x){ const h = newHouse(x, G.rng); h.resolved = null; G.houses.push(h); return h; }
+function tutStage(n, note){
+  const T = G.tut;
+  const wasRetry = T.retry; T.retry = false;
+  tutClearWorld();
+  T.stage = n; T.t = 0; T.spawned = 0;
+  G.spirit = 100;
+  if (n === TUT.DROP || n === TUT.WANT){ T.forceFam = 0; G.bagLeft = 1; tutHouseAt(G.sleigh.x + 810); }
+  if (n === TUT.SPD){ T.forceFam = 2; T.slowed = false; T.hinted = false; G.bagLeft = 2; tutHouseAt(G.sleigh.x + 810); }
+  if (n === TUT.GND){
+    const kinds = ['tree','tower','tree','sky','tree','tower','sky','tree'];
+    let ox = G.sleigh.x + 780;
+    for (const k of kinds){ G.obstacles.push(newObstacle(k, ox, G.cfg, G.rng)); ox += 470 + G.rng()*130; }
+    T.endX = ox + 380;
+  }
+  if (wasRetry) floats.push({x: G.sleigh.x + 70, y: G.sleigh.y - 60, txt: 'TRY AGAIN', col: '#ffb06e', t: 0});
+}
+function tutAirSpawn(){
+  const k = G.rng() < 0.5 ? 'heli' : 'jet', A = AIRC[k];
+  const by = Math.max(100, Math.min(270, G.sleigh.y + (G.rng()*2 - 1) * 14));
+  G.planes.push({ x: G.sleigh.x + 1500, by, y: by, dir: -1, kind: k,
+    spd: Math.max(170, G.cfg.speed * A.spdF * 0.9), ph: G.rng()*7 });
+}
+function tutStep(dt){
+  const T = G.tut; if (!T) return;
+  T.t += dt;
+  if (T.stage !== TUT.DONE) G.spirit = Math.max(G.spirit, 80);
+  if (T.stage === TUT.FLY && T.t > 4.5) tutStage(TUT.DROP, 'A HOME UP AHEAD \u2014 read the cone, drop in the zone');
+  else if (T.stage === TUT.SPD){
+    if (G.vx < 0.75 * Math.min(340, G.cfg.speed + G.delivered * 2.4)) T.slowed = true;
+  }
+  else if (T.stage === TUT.AIR){
+    if (T.t < 13 && G.planes.length < 2 && T.t > T.spawned){ tutAirSpawn(); T.spawned += 2.2; }
+    if (T.t >= 16 && !G.planes.some(p => p.x > G.sleigh.x - 120 && p.x < G.sleigh.x + 650)) tutStage(TUT.GND, 'now the ground \u2014 climb over everything');
+  }
+  else if (T.stage === TUT.GND && G.sleigh.x > T.endX) tutStage(TUT.WANT, 'one last thing \u2014 what happens when you miss');
+  else if (T.stage === TUT.WANT){
+    if (T.missT !== undefined && T.t - T.missT > 11) tutStage(TUT.DONE);
+    else if (T.missT === undefined && T.t > 40) tutWantedDemo();     // never learned it by hand: show it
+    else if (T.missT === undefined && !G.target &&
+             !G.houses.some(h => !h.resolved && h.x + h.w > G.sleigh.x + 260)) tutStage(TUT.WANT);  // flew past the lesson: reset it
+  }
+}
+function tutWantedDemo(){
+  const h = G.target;
+  G.wanted = Math.min(100, G.wanted + CONFIG.wantedPerMiss);
+  if (h){ h.dmg = Math.min(3, (h.dmg || 0) + 1); h.dmgT = G.t; h.resolved = 'fail'; }
+  G.target = null; G.gift = null; G.queue = null;
+  floats.push({x: G.sleigh.x, y: G.sleigh.y - 66, txt: 'WANTED +' + CONFIG.wantedPerMiss + '%', col: '#ffd23d', t: 0});
+  SND.crash(); G.redFlash = 0.4;
+  G.tut.missT = G.tut.t;
+}
+function tutRetryDrop(){
+  const h = G.target;
+  SND.crash();
+  if (h){ h.resolved = null; h.fam = null; G.sleigh.x = Math.max(0, h.x - 1150); }
+  G.target = null; G.gift = null; G.queue = null; G.fam = null; G.fallings.length = 0;
+  G.bagLeft = (G.tut && G.tut.stage === TUT.SPD) ? 2 : 1; G.spirit = 100;
+  G.camX = G.sleigh.x - 260;
+  floats.push({x: G.sleigh.x + 70, y: G.sleigh.y - 60, txt: 'TRY AGAIN \u2014 RELEASE INSIDE THE CONE', col: '#ffb06e', t: 0});
+}
+function tutFinishToCampaign(){
+  SND.stopMusic();
+  G.tut = null;
+  startLevel(1, 100, 0);
+  SND.startMusic();
+}
+function drawTutBanner(){
+  const T = G.tut; if (!T) return;
+  ctx.save(); ctx.textAlign = 'center';
+  if (T.stage === TUT.DONE){
+    ctx.fillStyle = 'rgba(4,10,8,0.78)'; ctx.fillRect(0,0,W,H);
+    ctx.fillStyle = '#8dff8d'; ctx.font = 'bold 30px system-ui';
+    ctx.fillText('TRAINING COMPLETE \u2014 YOU\u2019RE READY', W/2, H*0.36);
+    ctx.fillStyle = '#cdd8ef'; ctx.font = '15px system-ui';
+    ctx.fillText('You nailed the drop, dodged traffic, cleared the rooftops and watched the law cool off.', W/2, H*0.36+30);
+    ctx.fillText('In real levels: a miss is \u22128% spirit and +8% WANTED \u2014 it fades 1% every 5 seconds.', W/2, H*0.36+54);
+    ctx.fillStyle = Math.sin(G.t2*5) > 0 ? '#ffd23d' : '#fff'; ctx.font = 'bold 18px system-ui';
+    ctx.fillText('ENTER OR TAP \u2014 LEVEL 1: ' + levelCfg(1).name, W/2, H*0.62);
+    ctx.fillStyle = '#7a87ad'; ctx.font = '13px system-ui';
+    ctx.fillText('R \u2014 back to menu', W/2, H*0.62+26);
+    ctx.restore(); return;
+  }
+  const m = TUT_MSG[T.stage];
+  let sub = m[1];
+  if (T.stage === TUT.AIR) sub += ' \u00B7 ' + Math.max(0, Math.ceil(16 - T.t)) + 's';
+  if (T.stage === TUT.GND) sub += ' \u00B7 ' + Math.max(0, Math.round((T.endX - G.sleigh.x)/50)*50) + 'px to go';
+  if (T.stage === TUT.WANT && T.missT !== undefined) sub = 'WATCH the WANTED pill (right) cool off \u2014 the cruiser gives up';
+  const coarse = window.matchMedia && window.matchMedia('(pointer:coarse)').matches;
+  const bw = Math.min(W - 20, 620), bh = 64, bx = (W - bw)/2, by = H - bh - (coarse ? 176 : 16);
+  ctx.fillStyle = 'rgba(8,10,24,0.86)';
+  ctx.strokeStyle = '#ffd23d'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.rect(bx, by, bw, bh); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#ffd23d'; ctx.font = 'bold 15px system-ui';
+  if (T.stage === TUT.SPD && T.slowed) sub += ' \u00B7 nice \u2014 hold it and drop twice';
+  ctx.fillText('TRAINING ' + (T.stage+1) + '/' + TUT_MSG.length + ' \u2014 ' + m[0], W/2, by + 24);
+  ctx.fillStyle = '#cdd8ef'; ctx.font = '13px system-ui';
+  ctx.fillText(sub, W/2, by + 46);
+  ctx.restore();
+}
+
 function genStructures(until){
   let hx = G.genUpTo;
   while (hx < until){
@@ -315,6 +446,7 @@ function genStructures(until){
   G.genUpTo = hx;
 }
 function ensureStructures(){
+  if (G.tut){ G.genUpTo = Math.max(G.genUpTo, G.camX + W + 1400); return; }
   const need = G.camX + W + 900;
   genStructures(need);
   if (G.houses.length > 44) G.houses = G.houses.filter(h => h.x + h.w > G.camX - 800);
@@ -330,6 +462,7 @@ function pickTarget(){
       let n = 1;
       if (G.bagLeft >= 2 && G.rng() < G.cfg.mult) n = G.rng() < 0.72 ? 2 : 3;
       n = Math.min(n, G.bagLeft);
+      if (G.tut && G.tut.forceFam) n = Math.min(G.tut.forceFam, G.bagLeft);
       const zones = ['chimney','door','yard'];
       // pick n distinct zones ordered left-to-right by expected release point
       for (let i = zones.length - 1; i > 0; i--){ const j = Math.floor(G.rng()*(i+1)); [zones[i],zones[j]] = [zones[j],zones[i]]; }
@@ -414,6 +547,11 @@ function releaseGift(){
   if (!G || G.phase !== 'play' || G.paused) return;
   if (!G.gift || !G.queue || !G.queue.length){ SND.tone(300,200,0.12,'square',0.06); return; }
   const w = dropWindow();
+  if (G.tut && G.tut.stage === TUT.SPD && !G.tut.hinted){
+    const base = Math.min(340, G.cfg.speed + G.delivered * 2.4);
+    if (G.vx > 0.78 * base){ G.tut.hinted = true;
+      floats.push({x: G.sleigh.x + 40, y: G.sleigh.y - 54, txt: 'TIP: \u25C0 HALVES YOUR SPEED \u2014 WIDER, EASIER WINDOW', col: '#7ad7ff', t: 0}); }
+  }
   const q = G.queue.shift();
   G.fallings.push({
     x: G.sleigh.x + SPAWN_DX, y: G.sleigh.y + 22,
@@ -463,6 +601,41 @@ function finishFamily(){
 }
 function resolveGift(f, ok, where, dist){
   const h = f.house;
+  if (G.tut && G.tut.stage === TUT.DROP){
+    if (ok){
+      G.score += 150; G.flash = 0.2;
+      deliveredVis.push({e: f.gift.e, x: f.x, y: f.y + 8});
+      const zp = zonePos(h, f.zone);
+      burst(zp.x, zp.y - 10, 26, ['#ffe66d','#8dff8d','#ffffff','#7ad7ff'], 200);
+      SND.deliver(dist !== undefined && dist <= f.gift.r * 0.35);
+      h.resolved = 'ok';
+      G.target = null; G.gift = null; G.queue = null;
+      tutStage(TUT.SPD, 'DROP LOGGED \u2014 now the tricky one');
+    } else tutRetryDrop();
+    return;
+  }
+  if (G.tut && G.tut.stage === TUT.SPD){
+    if (!f.fam){ tutRetryDrop(); return; }
+    if (ok){
+      f.fam.signed++; f.fam.done++;
+      h.resolved = h.resolved || 'ok';
+      SND.deliver(dist !== undefined && dist <= f.gift.r * 0.35);
+      burst(f.x, f.y, 16, ['#ffe66d','#8dff8d','#ffffff'], 180);
+      if (f.fam.done >= f.fam.total){
+        if (f.fam.signed >= f.fam.total){
+          G.score += 250; G.flash = 0.2; h.resolved = 'ok';
+          G.target = null; G.gift = null; G.queue = null; G.fam = null;
+          tutStage(TUT.AIR, 'BOTH LANDED \u2014 now stay alive up here');
+        } else { G.tut.retry = true; tutStage(TUT.SPD); }
+      }
+      return;
+    }
+    f.fam.missed++; f.fam.done++;
+    SND.crash();
+    if (f.fam.done >= f.fam.total){ G.tut.retry = true; tutStage(TUT.SPD); }
+    return;
+  }
+  if (G.tut && G.tut.stage === TUT.WANT){ tutWantedDemo(); return; }
   if (ok){
     G.delivered++; G.streak++; G.bestStreak = Math.max(G.bestStreak, G.streak);
     const perfect = dist !== undefined && dist <= (f.gift.r * 0.35);
@@ -518,6 +691,7 @@ function resolveGift(f, ok, where, dist){
   }
 }
 function checkLevelEnd(){
+  if (G.tut) return;
   if (G.bagLeft === 0 && !G.gift && !G.target && G.fallings.length === 0 && G.phase === 'play'){
     if (G.spirit > CONFIG.passLine){
       G.phase = 'levelclear'; SND.levelClear(); SND.stopMusic();
@@ -560,6 +734,11 @@ function boom(x, y){
 }
 function beginDoom(cause){
   if (G.phase !== 'play') return;
+  if (G.tut && G.tut.stage !== TUT.DONE){
+    SND.crash(); G.redFlash = 0.5; G.shake = 10;
+    G.tut.retry = true; tutStage(G.tut.stage, cause);
+    return;
+  }
   G.phase = 'doomed'; G.doomedT = 0; G.crashCause = cause;
   G.deer = DEER_SLOTS.map((s,i) => ({x: G.sleigh.x + s[0], y: G.sleigh.y + s[1] - 12,
     vx: 130 + (i%3)*24 + G.rng()*30, vy: -235 - G.rng()*95, n: i === 0}));
@@ -587,6 +766,7 @@ function step(dt){
     if (s.x < -8) s.x = W + 8; else if (s.x > W + 8) s.x = -8;
   }
   if (G.phase === 'menu' || G.paused) return;
+  tutStep(dt);
 
   G.t += dt;
   for (const p of particles){
@@ -652,7 +832,7 @@ function step(dt){
     else if (c.x > c.b){ c.x = c.b; c.dir = -1; }
   }
   if (G.cars.length) G.cars = G.cars.filter(c => c.b > G.camX - 260);
-  const wantCars = G.level >= 2 ? 4 : 2;
+  const wantCars = G.tut ? 0 : (G.level >= 2 ? 4 : 2);
   while (G.cars.length < wantCars){
     if (!G.carBag.length){
       const s = CAR_KINDS.slice();                                   // shuffled bag => all six models cycle
@@ -730,6 +910,11 @@ function step(dt){
     let maxQx = 0;
     for (const q of G.queue) maxQx = Math.max(maxQx, zonePos(G.target, q.zone).x);
     if (G.sleigh.x > maxQx + 40){
+      if (G.tut){
+        if (G.tut.stage === TUT.DROP || G.tut.stage === TUT.SPD) tutRetryDrop();
+        else { if (G.target){ G.target.resolved = null; G.target = null; } G.gift = null; G.queue = null; G.bagLeft = Math.max(G.bagLeft, 1); }
+        return;
+      }
       const n = G.queue.length;
       addSpirit(-CONFIG.spiritSkip * n);
       G.skips += n; G.streak = 0;
@@ -1649,26 +1834,45 @@ function drawHUD(){
     ctx.globalAlpha = 1;
   }
 }
+function tutBtnRect(W, H){
+  const compact = H < 560;
+  if (compact) return { x: W/2 - Math.min(280, W/2 - 10), y: H*0.21 + 108*clamp(W/700, 0.62, 1.25)*0.72 + 117, w: Math.min(560, W - 20), h: 28 };
+    const w = Math.min(560, W - 20);
+  return { x: W/2 - w/2, y: H*0.815 - 18, w: w, h: 30 };
+}
 function drawMenu(){
   ctx.fillStyle = 'rgba(4,6,18,0.72)'; ctx.fillRect(0,0,W,H);
-  drawSlayerLogo(W/2, H*0.30, clamp(W/700, 0.62, 1.25), true);
+  const compact = H < 560;
+  const k = clamp(W/700, 0.62, 1.25) * (compact ? 0.72 : 1);
+  const logoY = compact ? H*0.21 : H*0.30;
+  drawSlayerLogo(W/2, logoY, k, true);
   ctx.textAlign = 'center';
-  ctx.fillStyle = '#e8eefc'; ctx.font = 'bold 16px system-ui';
-  ctx.fillText('FLY THE BAG · DROP THE GIFTS · MIND THE CONE', W/2, H*0.30 + 108*clamp(W/700, 0.62, 1.25) + 54);
-  ctx.fillStyle = '#aebadf'; ctx.font = '13px system-ui';
-  const lines = [
-    '▲/▼ or W/S — altitude · ◀/▶ or A/D — half / double speed',
-    'SPACE — release gift · each level = one bag of gifts',
-    'Drop in the cone: 🎁 delivered +5% · missed −8% · never delivered −4%',
-    '⚡ Some homes want 2–3 gifts — tap again fast, the cone is wider there',
-    'Climb over pines, cell towers and skyscrapers — hit one and the run ends',
-    'Shared airspace: 🚁 helis, jets, dreamliners & jumbos never yield — chevrons warn you',
+  ctx.fillStyle = '#e8eefc'; ctx.font = 'bold ' + (compact ? 13 : 16) + 'px system-ui';
+  ctx.fillText('FLY THE BAG \u00B7 DROP THE GIFTS \u00B7 MIND THE CONE', W/2, logoY + 108*k + 34);
+  const allLines = [
+    '\u25B2/\u25BC or W/S \u2014 altitude \u00B7 \u25C0/\u25B6 or A/D \u2014 half / double speed',
+    'SPACE \u2014 release gift \u00B7 each level = one bag of gifts',
+    'Drop in the cone: \uD83C\uDF81 delivered +5% \u00B7 missed \u22128% \u00B7 never delivered \u22124%',
+    '\u26A1 Some homes want 2\u20133 gifts \u2014 tap again fast, the cone is wider there',
+    'Climb over pines, cell towers and skyscrapers \u2014 hit one and the run ends',
+    'Shared airspace: \uD83D\uDE81 helis, jets, dreamliners & jumbos never yield \u2014 chevrons warn you',
     'Finish the bag with spirit above 60% to clear the level',
   ];
-  lines.forEach((L,i)=>ctx.fillText(L, W/2, H*0.30 + 108*clamp(W/700, 0.62, 1.25) + 86 + i*22));
+  const lines = compact ? allLines.slice(0, 3) : allLines;
+  const tStart = logoY + 108*k + (compact ? 56 : 66);
+  const step = compact ? 17 : 22;
+  ctx.fillStyle = '#aebadf'; ctx.font = (compact ? '11.5px system-ui' : '13px system-ui');
+  lines.forEach((L,i)=>ctx.fillText(L, W/2, tStart + i*step));
+  window.TUTBTN = tutBtnRect(W, H);
+  ctx.fillStyle = 'rgba(10,26,38,0.9)';
+  ctx.strokeStyle = Math.sin(G.t2*4) > -0.3 ? '#7ad7ff' : '#3d5a75';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.rect(window.TUTBTN.x, window.TUTBTN.y, window.TUTBTN.w, window.TUTBTN.h); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#7ad7ff'; ctx.font = 'bold ' + (compact ? 13 : 15) + 'px system-ui';
+  ctx.fillText('T OR TAP HERE \u2014 TRAINING SCHOOL (NEW PILOTS)', W/2, window.TUTBTN.y + (compact ? 19 : 20));
   ctx.fillStyle = Math.sin(G.t2*5) > 0 ? '#ffd23d' : '#fff';
-  ctx.font = 'bold 20px system-ui';
-  ctx.fillText('SPACE OR TAP TO FLY', W/2, H*0.88);
+  ctx.font = 'bold ' + (compact ? 17 : 20) + 'px system-ui';
+  ctx.fillText('SPACE OR TAP TO FLY', W/2, window.TUTBTN.y + window.TUTBTN.h + (compact ? 26 : 30));
 }
 function drawOver(){
   ctx.fillStyle = 'rgba(8,4,6,0.78)'; ctx.fillRect(0,0,W,H);
@@ -1758,6 +1962,7 @@ function render(){
   if (G.phase === 'menu') drawMenu();
   else {
     drawHUD();
+    if (G.tut) drawTutBanner();
     if (G.paused){ ctx.fillStyle = 'rgba(4,6,18,0.6)'; ctx.fillRect(0,0,W,H); ctx.fillStyle='#fff'; ctx.font='bold 28px system-ui'; ctx.textAlign='center';  ctx.fillText('PAUSED — TAP OR PRESS P TO RESUME', W/2, H/2); }
     if (G.phase === 'over') drawOver();
     if (G.phase === 'levelclear') drawLevelClear();
@@ -1769,12 +1974,14 @@ function render(){
 const keys = { up:false, down:false, left:false, right:false };
 function enterAction(){
   if (!G) return;
+  if (G.tut && G.tut.stage === TUT.DONE){ tutFinishToCampaign(); return; }
   if (G.phase === 'levelclear') startLevel(G.level+1, G.spirit, G.score);
   else if (G.phase === 'levelfail') startLevel(G.level, G.levelStartSpirit, G.score);
   else if (G.phase === 'over') startRun();
 }
 function spaceAction(){
   SND.ensure();
+  if (G.tut && G.tut.stage === TUT.DONE){ tutFinishToCampaign(); return; }
   if (G.phase === 'menu'){ startRun(); SND.startMusic(); }
   else if (G.phase === 'play') releaseGift();
   else enterAction();
@@ -1786,8 +1993,9 @@ window.addEventListener('keydown', e => {
   if (['ArrowLeft','KeyA'].includes(e.code)) keys.left = true;
   if (['ArrowRight','ArrowLeft'].includes(e.code)) e.preventDefault();
   if (e.code === 'Space'){ e.preventDefault(); spaceAction(); }
-  if (e.code === 'Enter'){ enterAction(); }
-  if (e.code === 'KeyR'){ if (G.phase==='over') startRun(); }
+  if (e.code === 'Enter'){ if (G.tut && G.tut.stage === TUT.DONE) tutFinishToCampaign(); else enterAction(); }
+  if (e.code === 'KeyT' && (G.phase === 'menu' || G.phase === 'over')) startTutorial();
+  if (e.code === 'KeyR'){ if (G.phase==='over') startRun(); else if (G.tut && G.tut.stage === TUT.DONE){ SND.stopMusic(); G.tut = null; G.phase = 'menu'; G.camX = Math.max(0, G.sleigh.x - 500); G.sleigh.x = G.camX + 260; G.genUpTo = G.camX - 200; G.houses.length = 0; G.obstacles.length = 0; } }
   if (e.code === 'KeyP' && (G.phase==='play')) G.paused = !G.paused;
   if (e.code === 'KeyM'){ SND.muted = !SND.muted; if (SND.musGain) SND.musGain.gain.value = SND.muted ? 0 : 0.16; }
 });
@@ -1828,8 +2036,12 @@ window.addEventListener('keyup', e => {
   window.addEventListener('pointerdown', e => {
     if (e.target && e.target.closest && e.target.closest('#tcpad,#tcdrop')) return;
     if (!G) return;
-    if (G.phase === 'menu') spaceAction();
-    else if (G.phase === 'play') G.paused = !G.paused;
+    if (G.phase === 'menu'){
+      if (window.TUTBTN && e.clientY >= window.TUTBTN.y && e.clientY <= window.TUTBTN.y + window.TUTBTN.h &&
+          e.clientX >= window.TUTBTN.x && e.clientX <= window.TUTBTN.x + window.TUTBTN.w) startTutorial();
+      else spaceAction();
+    }
+    else if (G.phase === 'play'){ if (G.tut && G.tut.stage === TUT.DONE) tutFinishToCampaign(); else G.paused = !G.paused; }
     else if (G.phase === 'levelclear' || G.phase === 'levelfail' || G.phase === 'over') enterAction();
   });
   window.addEventListener('contextmenu', e => e.preventDefault());
@@ -1860,7 +2072,7 @@ G = { phase:'menu', t:0, t2:0, camX:0, baseSeed:(Math.random()*1e9)|0, level:1,
       crashed:null, crashCause:null, doomedT:0, boomT:0, crashSite:null, bannerT:-9, winNull:null,
       cars: [], carBag: [],
     wanted: 0, hits: 0, pursuit: [], shots: [], hitCd: 0,
-      bagLeft:0, delivered:0, misses:0, skips:0, streak:0, bestStreak:0, score:0, levelStartSpirit:100, baseS:0 };
+      bagLeft:0, delivered:0, misses:0, skips:0, streak:0, bestStreak:0, score:0, levelStartSpirit:100, baseS:0, tut:null };
 ensureStructures();
 requestAnimationFrame(frame);
 
@@ -1875,7 +2087,7 @@ window.SLEIGH = {
     sleigh:{x:G.sleigh.x, y:G.sleigh.y, vy:G.sleigh.vy},
     win: dropWindow(), winNull: G.winNull, crashCause: G.crashCause,
     tgt: G.target ? {x:G.target.x, w:G.target.w, h:G.target.h, roofH:G.target.roofH, chOff:G.target.chOff, resolved:G.target.resolved} : null,
-    zone: G.gift ? G.gift.zone : null,
+    zone: G.gift ? G.gift.zone : null, tut: G.tut ? G.tut.stage : null,
     zpos: (G.gift && G.target) ? zonePos(G.target, G.gift.zone) : null,
     fallings: G.fallings.length, obstacles: G.obstacles.length, houses: G.houses.length,
     cars: (G.cars || []).map(c => ({x: Math.round(c.x), kind: c.kind, dir: c.dir, a: Math.round(c.a), b: Math.round(c.b)})),

@@ -60,6 +60,7 @@ const CONFIG = {
   g: 900, vyMax: 250, vyAcc: 620,
   coneSlack: 0.82, famSlack: 1.35,
   spiritMiss: 8, spiritSkip: 4, spiritDeliver: 5,
+  wantedPerMiss: 8, wantedDecay: 0.2, hitsMax: 20,   // −1% per 5 s = 0.2%/s
   famFull: 10, famPartial: 5, passLine: 60,
   sleighHitR: 14,
 };
@@ -266,6 +267,7 @@ function startLevel(n, spiritVal, keepScore){
     shake: 0, flash: 0, redFlash: 0, doomedT: 0, boomT: 0, crashCause: null,
     deer: null, crashSite: null, bannerT: 0, winNull: null, spdMul: 1, spdTgt: 1,
     cars: [], carBag: [],
+    wanted: 0, hits: 0, pursuit: [], shots: [], hitCd: 0,
     planes: [], lastPlaneX: 0,
   };
   G.vx = G.cfg.speed;
@@ -489,6 +491,20 @@ function resolveGift(f, ok, where, dist){
     G.redFlash = 0.5; G.shake = Math.max(G.shake, 9);
     floats.push({x: f.x, y: f.y - 40, txt: where + '  −8% SPIRIT', col: '#ff7a6e', t: 0});
     SND.crash();
+    // the impact damages a home and the locals notice
+    let dmg = null, bd = 320;
+    for (const o of G.houses){
+      const c = Math.max(o.x - 24 - f.x, 0, f.x - (o.x + o.w + 24));
+      if (c < bd){ bd = c; dmg = o; }
+    }
+    if (!dmg) dmg = h;
+    if (dmg){
+      dmg.dmg = Math.min(3, (dmg.dmg || 0) + 1);
+      dmg.dmgT = G.t;
+      burst(f.x, Math.max(groundY - 8, Math.min(f.y, groundY - 4)), 12, ['#8a8f9c','#5b4636','#3b3f4a'], 130);
+    }
+    G.wanted = Math.min(100, G.wanted + CONFIG.wantedPerMiss);
+    floats.push({x: f.x, y: f.y - 66, txt: 'WANTED +' + CONFIG.wantedPerMiss + '%', col: '#ffd23d', t: 0});
     if (f.fam){
       if (f.fam.final) return;               // family already finalized by a skip
       f.fam.missed++; f.fam.done++;
@@ -548,6 +564,16 @@ function beginDoom(cause){
   G.deer = DEER_SLOTS.map((s,i) => ({x: G.sleigh.x + s[0], y: G.sleigh.y + s[1] - 12,
     vx: 130 + (i%3)*24 + G.rng()*30, vy: -235 - G.rng()*95, n: i === 0}));
   SND.stopMusic();
+}
+function copHit(n){
+  if (G.phase !== 'play') return;
+  G.hits += (n || 1);
+  G.hitCd = 0.9;
+  G.redFlash = Math.max(G.redFlash, 0.45); G.shake = Math.max(G.shake, 11);
+  SND.crash();
+  burst(G.sleigh.x, G.sleigh.y, 12, ['#ffe08a','#ff7a3d','#ffffff'], 170);
+  floats.push({x: G.sleigh.x, y: G.sleigh.y - 44, txt: 'DIRECT HIT ' + Math.min(G.hits, CONFIG.hitsMax) + '/' + CONFIG.hitsMax, col: '#ff7a6e', t: 0});
+  if (G.hits >= CONFIG.hitsMax) beginDoom('SHOT DOWN BY A POLICE HELICOPTER');
 }
 
 // ---------- Update ----------
@@ -637,6 +663,66 @@ function step(dt){
     G.cars.push({ kind: G.carBag.pop(), x: cx, a: cx - 160 - G.rng() * 240, b: cx + 320 + G.rng() * 460,
                   dir: G.rng() < 0.5 ? 1 : -1, spd: 42 + G.rng() * 46, ph: G.rng() * 7 });
   }
+
+  // ---- wanted level: cools off; cops chase the sleigh, then choppers, then gunfire ----
+  G.wanted = Math.max(0, G.wanted - CONFIG.wantedDecay * dt);
+  G.hitCd = Math.max(0, G.hitCd - dt);
+  const copWant  = G.wanted > 4 ? (G.wanted > 25 ? 2 : 1) : 0;
+  const heliWant = G.wanted >= 45 ? (G.wanted > 75 ? 2 : 1) : 0;
+  let copN = 0, heliN = 0;
+  for (const p of G.pursuit) if (!p.retire){ if (p.kind === 'cop') copN++; else heliN++; }
+  for (const p of G.pursuit){
+    if (p.retire) continue;
+    if (p.kind === 'cop' && copN > copWant){ p.retire = true; copN--; }
+    else if (p.kind === 'heli' && heliN > heliWant){ p.retire = true; heliN--; }
+  }
+  while (copN < copWant){ copN++; G.pursuit.push({kind:'cop', x: G.camX - 90, lane: copN, ph: G.rng()*7}); }
+  while (heliN < heliWant){ heliN++;
+    G.pursuit.push({kind:'heli', x: G.sleigh.x + 1100, y: clamp(G.sleigh.y, 96, 320),
+                    lane: heliN, ph: G.rng()*7, fireT: 2.4 + G.rng()*1.4, evade: 0, bob: 0}); }
+  for (const p of G.pursuit){
+    if (p.kind === 'cop'){
+      if (p.retire) p.x -= 130*dt;
+      else p.x += clamp(G.sleigh.x - (150 + p.lane*95) - p.x, -190*dt, 190*dt);   // tail the sleigh's ground speed
+    } else {
+      if (p.retire){ p.x += 260*dt; p.y += (G.sleigh.y - p.y)*0.4*dt; continue; }
+      if (p.evade > 0) p.evade -= dt;
+      p.patrol = (p.patrol !== undefined ? p.patrol : G.rng()*6) + dt * (p.lane === 1 ? 0.65 : 0.9);
+      const tx = G.sleigh.x + (p.evade > 0 ? 820 : 300 + Math.cos(p.patrol) * 255);
+      const ty = G.sleigh.y - (p.lane === 1 ? 34 : 6) + (p.evade > 0 ? -40 : Math.sin(p.patrol*1.7 + p.ph) * 44);
+      p.x += clamp(tx - p.x, -250*dt, 250*dt);
+      p.y += clamp(ty - p.y, -120*dt, 120*dt);
+      p.bob = Math.sin(G.t2*2.6 + p.ph) * 5;
+      // getting in the way: below 75% a buzz just scatters you; past 75% a ram is a hit
+      if (p.evade <= 0 && G.hitCd <= 0 && Math.abs(p.x - G.sleigh.x) < 46 && Math.abs(p.y + p.bob - G.sleigh.y) < 30){
+        p.evade = 1.5;
+        if (G.wanted > 75) copHit(1);
+        else {
+          G.shake = Math.max(G.shake, 7);
+          floats.push({x: G.sleigh.x, y: G.sleigh.y - 44, txt: 'BUZZED BY THE CHOPPER', col: '#9fe0ff', t: 0});
+        }
+      }
+      // past 75% wanted: the chopper opens fire
+      if (G.wanted > 75 && p.fireT !== undefined){
+        p.fireT -= dt;
+        if (p.fireT <= 0 && p.x > G.camX && p.x < G.camX + W){
+          p.fireT = 1.5 + G.rng()*0.6;
+          const ax = G.sleigh.x + G.vx*0.35, ay = G.sleigh.y;
+          const dx = ax - (p.x - 12), dy = ay - (p.y + 10), L = Math.hypot(dx, dy) || 1;
+          G.shots.push({x: p.x - 12, y: p.y + 10, vx: dx/L*340, vy: dy/L*340, t: 0});
+        }
+      }
+    }
+  }
+  G.pursuit = G.pursuit.filter(p => !(p.retire && (p.kind === 'cop' ? p.x < G.camX - 200 : p.x > G.sleigh.x + 1500)));
+  for (const s of G.shots){
+    s.t += dt; s.x += s.vx*dt; s.y += s.vy*dt;
+    if (s.t < 4 && Math.abs(s.x - G.sleigh.x) < 20 && Math.abs(s.y - G.sleigh.y) < 14){
+      s.t = 99;
+      if (G.hitCd <= 0) copHit(1);
+    }
+  }
+  G.shots = G.shots.filter(s => s.t < 4 && s.y < groundY + 20 && s.x > G.camX - 120 && s.x < G.camX + W + 500);
 
   if (!G.gift && !(G.queue && G.queue.length) && !G.target && G.bagLeft > 0) pickTarget();
   else if (G.gift && G.target && G.queue && G.queue.length){
@@ -885,6 +971,27 @@ function drawHouse(h){
       ctx.stroke();
     }
   }
+  if (h.dmg){
+    const sev = h.dmg;                                                  // impact damage from missed gifts
+    ctx.fillStyle = '#1a1620';
+    ctx.beginPath(); ctx.moveTo(x + w*0.10, top - 1);
+    ctx.lineTo(x + w*(0.14 + 0.14*sev/3), top - h.roofH*0.42);
+    ctx.lineTo(x + w*0.36, top - 1); ctx.closePath(); ctx.fill();       // blown-out roof chunk
+    ctx.fillStyle = 'rgba(22,15,10,' + (0.20 + 0.16*sev) + ')';
+    ctx.fillRect(x + 4, top + 5, 10 + w*0.45*sev/3, ht*0.55);           // scorch up the wall
+    if (sev >= 2){ ctx.fillStyle = '#1a1620'; ctx.fillRect(cx0-11, cy0-26, 13, 5); }  // half the chimney cap gone
+    for (let i=0;i<sev;i++){                                            // lazy smoke wisps
+      const yy = (G.t2*20 + i*37 + ((h.dmgT||0)*13) % 90) % 90;
+      const al = 0.34 - yy/300;
+      if (al <= 0) continue;
+      ctx.fillStyle = 'rgba(150,158,175,' + al + ')';
+      ctx.beginPath(); ctx.arc(cx0 + 14 + Math.sin(G.t2*1.7 + i*2.1)*8, cy0 - 28 - yy, 4 + yy/16, 0, TAU); ctx.fill();
+    }
+    if (sev >= 3 && (G.t2*2.4)%1 < 0.5){                                // ember flicker on the worst hit
+      ctx.fillStyle = '#ff7a3d';
+      ctx.fillRect(x + w*0.16 + (h.w % 7), top - 4, 2.5, 2.5);
+    }
+  }
   const dw = 20, dx0 = x + w - 30;
   ctx.fillStyle = '#3c2a1c'; ctx.fillRect(dx0, groundY-40, dw, 40);
   ctx.fillStyle = '#d9b45b'; ctx.beginPath(); ctx.arc(dx0+dw-5, groundY-20, 1.8, 0, TAU); ctx.fill();
@@ -1091,10 +1198,64 @@ function drawRoadCars(){
   for (const c of G.cars){
     const M = CARART[c.kind]; if (!M) continue;
     if (c.x + M.len < G.camX - 40 || c.x - M.len > G.camX + W + 40) continue;
+    let avoid = false;
+    for (const q of G.pursuit) if (q.kind === 'cop' && Math.abs(q.x - c.x) < 92){ avoid = true; break; }
+    if (avoid) continue;
     CAR_ROLL = c.x;
     ctx.save(); ctx.translate(c.x, rt + 26); ctx.scale(c.dir, 1); ctx.translate(-M.len / 2, 0);
     M.draw(G.t2, c.ph);
     ctx.restore();
+  }
+  // pursuit cruisers tail the sleigh down the street
+  for (const p of G.pursuit){
+    if (p.kind !== 'cop') continue;
+    if (p.x + 62 < G.camX - 40 || p.x - 62 > G.camX + W + 40) continue;
+    CAR_ROLL = p.x;
+    ctx.save(); ctx.translate(p.x, rt + 26); ctx.translate(-31, 0);
+    CARART.policivic97.draw(G.t2, p.ph);
+    ctx.restore();
+  }
+}
+function drawCopHeli(p, armed){
+  ctx.save(); ctx.translate(p.x, p.y + p.bob); ctx.scale(-1, 1);
+  // searchlight cone when armed
+  if (armed){
+    ctx.fillStyle = 'rgba(255,240,170,0.10)';
+    ctx.beginPath(); ctx.moveTo(8, 10); ctx.lineTo(-16, 110); ctx.lineTo(38, 110); ctx.closePath(); ctx.fill();
+  }
+  ctx.fillStyle = 'rgba(220,230,255,0.10)';
+  for (let i=1;i<=2;i++){ ctx.beginPath(); ctx.arc(-30 - i*12, 8+i*3, 3+i, 0, TAU); ctx.fill(); }
+  ctx.fillStyle = '#eef2fa'; ctx.beginPath(); ctx.ellipse(2, 0, 17, 10, 0, 0, TAU); ctx.fill();   // cabin
+  ctx.fillStyle = '#12141a'; ctx.fillRect(-4, 0, 20, 8);                                          // black lower half
+  ctx.fillStyle = '#dfe6f2'; ctx.beginPath(); ctx.moveTo(-12,-3); ctx.lineTo(-46,-2); ctx.lineTo(-46,2); ctx.lineTo(-12,3); ctx.closePath(); ctx.fill(); // tail boom
+  ctx.fillStyle = '#12141a'; ctx.fillRect(-46, -2, 12, 4);                                        // tail stripe
+  ctx.fillStyle = '#b8281f'; ctx.beginPath(); ctx.moveTo(-40,-2); ctx.lineTo(-47,-14); ctx.lineTo(-42,-14); ctx.lineTo(-36,-2); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#33405c'; ctx.beginPath(); ctx.arc(10,-2, 6, 0, TAU); ctx.fill();              // bubble cockpit
+  ctx.fillStyle = '#8fa2c8'; ctx.fillRect(-2,-14, 4, 4);                                          // mast
+  const on = (G.t2*4 + p.ph) % 1 < 0.5;
+  ctx.fillStyle = on ? '#ff3b30' : '#1c3f77'; ctx.fillRect(3, 8, 5, 3);                           // nose strobes
+  ctx.fillStyle = on ? '#173257' : '#3f8cff'; ctx.fillRect(8.5, 8, 5, 3);
+  ctx.strokeStyle = '#7d8db0'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(-8,10); ctx.lineTo(-8,14); ctx.moveTo(6,9); ctx.lineTo(6,14); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-14,14); ctx.lineTo(14,14); ctx.stroke();
+  const ta = Math.abs(Math.cos(G.t2*35 + p.ph)) * 8;
+  ctx.strokeStyle = 'rgba(40,52,80,0.9)'; ctx.beginPath(); ctx.moveTo(-47,-14-ta); ctx.lineTo(-47,-14+ta); ctx.stroke();
+  const cs = Math.cos(G.t2*30 + p.ph);
+  ctx.fillStyle = 'rgba(215,228,250,0.16)'; ctx.beginPath(); ctx.ellipse(0,-15, 36, 3, 0, 0, TAU); ctx.fill();
+  ctx.strokeStyle = '#2c3a5c'; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.moveTo(-36*cs, -15); ctx.lineTo(36*cs, -15); ctx.stroke();
+  ctx.restore();
+}
+function drawPoliceAir(){
+  for (const p of G.pursuit){
+    if (p.kind !== 'heli') continue;
+    if (p.x < G.camX - 140 || p.x > G.camX + W + 180) continue;
+    drawCopHeli(p, G.wanted > 75 && !p.retire);
+  }
+  for (const s of G.shots){
+    ctx.strokeStyle = 'rgba(255,224,138,0.85)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(s.x, s.y); ctx.lineTo(s.x - s.vx*0.045, s.y - s.vy*0.045); ctx.stroke();
+    ctx.fillStyle = '#ff5a4a'; ctx.fillRect(s.x - 1.5, s.y - 1.5, 3, 3);
   }
 }
 function drawPlane(p){
@@ -1418,6 +1579,26 @@ function drawHUD(){
     ctx.fillStyle = G.spdTgt > 1 ? '#ffd23d' : '#9fe0ff'; ctx.font = '12px system-ui';
     ctx.fillText('SPEED ×' + (G.spdTgt > 1 ? '2' : '½') + (G.vx !== undefined && Math.abs(G.vx / Math.min(340, G.cfg.speed + G.delivered*2.4) - G.spdTgt) > 0.06 ? '…' : ''), W-26, 170);
   }
+  if (G.wanted >= 1){
+    const wy = ((G.spdTgt || 1) !== 1) ? 188 : 150;
+    panel(W-190, wy, 176, 34);
+    const hot = G.wanted > 75;
+    ctx.textAlign = 'right'; ctx.font = 'bold 11px system-ui';
+    ctx.fillStyle = (hot && (G.t2*4)%1 < 0.5) ? '#ff3b30' : (G.wanted >= 45 ? '#ffd23d' : '#9fe0ff');
+    ctx.fillText('WANTED ' + Math.round(G.wanted) + '%', W-26, wy+13);
+    ctx.fillStyle = 'rgba(255,255,255,0.15)'; ctx.fillRect(W-182, wy+19, 100, 6);
+    ctx.fillStyle = hot ? '#ff3b30' : G.wanted >= 45 ? '#ffd23d' : '#8fa2c8';
+    ctx.fillRect(W-182, wy+19, G.wanted, 6);
+    ctx.font = '10px system-ui'; ctx.textAlign = 'left';
+    for (let i=0;i<5;i++){
+      ctx.fillStyle = G.wanted >= (i+1)*20 - 4 ? '#ffd23d' : 'rgba(255,255,255,0.18)';
+      ctx.fillText('★', W-76 + i*11, wy+25);
+    }
+    if (G.hits > 0){
+      ctx.fillStyle = '#ff9a8e'; ctx.font = '10px system-ui';
+      ctx.fillText('HITS ' + Math.min(G.hits, CONFIG.hitsMax) + '/' + CONFIG.hitsMax, W-182, wy+13);
+    }
+  }
   // floats
   for (const f of floats){
     ctx.globalAlpha = Math.max(0, 1 - f.t/1.4);
@@ -1523,6 +1704,7 @@ function render(){
   drawFalling();
   drawParticles();
   drawSleigh();   // handles every phase internally (menu formation, fleeing herd in doomed/boom/over)
+  drawPoliceAir();
   ctx.restore();
   // off-screen air-traffic warning chevrons
   if (G.phase === 'play' && G.planes && G.planes.length){
@@ -1645,6 +1827,7 @@ G = { phase:'menu', t:0, t2:0, camX:0, baseSeed:(Math.random()*1e9)|0, level:1,
       fallings:[], target:null, deer:null, paused:false, shake:0, flash:0, redFlash:0,
       crashed:null, crashCause:null, doomedT:0, boomT:0, crashSite:null, bannerT:-9, winNull:null,
       cars: [], carBag: [],
+    wanted: 0, hits: 0, pursuit: [], shots: [], hitCd: 0,
       bagLeft:0, delivered:0, misses:0, skips:0, streak:0, bestStreak:0, score:0, levelStartSpirit:100, baseS:0 };
 ensureStructures();
 requestAnimationFrame(frame);
@@ -1664,6 +1847,9 @@ window.SLEIGH = {
     zpos: (G.gift && G.target) ? zonePos(G.target, G.gift.zone) : null,
     fallings: G.fallings.length, obstacles: G.obstacles.length, houses: G.houses.length,
     cars: (G.cars || []).map(c => ({x: Math.round(c.x), kind: c.kind, dir: c.dir, a: Math.round(c.a), b: Math.round(c.b)})),
+    wanted: Math.round(G.wanted*10)/10, hits: G.hits,
+    pursuit: (G.pursuit || []).map(p => ({kind: p.kind, x: Math.round(p.x), y: Math.round(p.y + (p.bob||0)), retire: !!p.retire})),
+    shots: (G.shots || []).length,
     spdMul: G.spdMul || 1, spdTgt: G.spdTgt || 1, vx: Math.round(G.vx), paused: !!G.paused,
     planes: (G.planes||[]).map(p => { const A = AIRC[p.kind] || AIRC.jet;
       return [Math.round(p.x-A.hw), Math.round(p.x+A.hw), Math.round(p.y-A.hh), Math.round(p.y+A.hh), p.dir, p.kind||'jet']; }),

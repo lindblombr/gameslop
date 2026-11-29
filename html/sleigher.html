@@ -2,7 +2,12 @@
 <html>
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#070b21">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href='data:application/manifest+json,{"name":"SLEIGHER%20%E2%80%94%20Reign%20in%20Snow","short_name":"SLEIGHER","display":"fullscreen","display_override":["fullscreen","standalone"],"background_color":"%23070b21","theme_color":"%23070b21","start_url":".","orientation":"any"}'>
 <title>SLEIGHER — Reign in Snow</title>
 <style>
   html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#070b21;font-family:ui-rounded,"Segoe UI",system-ui,sans-serif}
@@ -2066,6 +2071,17 @@ function drawMenu(){
   ctx.fillStyle = Math.sin(G.t2*5) > 0 ? '#ffd23d' : '#fff';
   ctx.font = 'bold ' + (compact ? 17 : 20) + 'px system-ui';
   ctx.fillText('SPACE OR TAP TO FLY', W/2, window.TUTBTN.y + window.TUTBTN.h + (compact ? 24 : 30));
+  // fullscreen affordance (top-right; hidden when the OS bar can't be removed)
+  ctx.save();
+  const fr = fsRect();
+  ctx.font = 'bold 12px system-ui'; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = 'rgba(125,211,252,0.85)';
+  ctx.fillText(fsActive() ? '\u2715 EXIT FULLSCREEN' : '\u26F6 FULLSCREEN (F)', W - 12, fr.y + fr.h/2);
+  if (fsToast){
+    ctx.textAlign = 'center'; ctx.fillStyle = '#ffd23d';
+    ctx.fillText(fsToast.msg, W/2, fr.y + fr.h + 16);
+  }
+  ctx.restore();
 }
 function drawOver(){
   ctx.fillStyle = 'rgba(8,4,6,0.78)'; ctx.fillRect(0,0,W,H);
@@ -2193,6 +2209,7 @@ window.addEventListener('keydown', e => {
   if (e.code === 'KeyR'){ if (G.phase==='over') startRun(); else if (G.tut && G.tut.stage === TUT.DONE){ SND.stopMusic(); G.tut = null; G.phase = 'menu'; G.camX = Math.max(0, G.sleigh.x - 500); G.sleigh.x = G.camX + 260; G.genUpTo = G.camX - 200; G.houses.length = 0; G.obstacles.length = 0; } }
   if (e.code === 'KeyP' && (G.phase==='play')) G.paused = !G.paused;
   if (e.code === 'KeyM'){ SND.muted = !SND.muted; if (SND.musGain) SND.musGain.gain.value = SND.muted ? 0 : 0.16; }
+  if (e.code === 'KeyF') toggleFullscreen();
 });
 window.addEventListener('keyup', e => {
   if (['ArrowUp','KeyW'].includes(e.code)) keys.up = false;
@@ -2232,7 +2249,9 @@ window.addEventListener('keyup', e => {
     if (e.target && e.target.closest && e.target.closest('#tcpad,#tcdrop')) return;
     if (!G) return;
     if (G.phase === 'menu'){
-      if (window.TUTBTN && e.clientY >= window.TUTBTN.y && e.clientY <= window.TUTBTN.y + window.TUTBTN.h &&
+      const fr = fsRect();
+      if (e.clientX >= fr.x && e.clientX <= fr.x + fr.w && e.clientY >= fr.y && e.clientY <= fr.y + fr.h) toggleFullscreen();
+      else if (window.TUTBTN && e.clientY >= window.TUTBTN.y && e.clientY <= window.TUTBTN.y + window.TUTBTN.h &&
           e.clientX >= window.TUTBTN.x && e.clientX <= window.TUTBTN.x + window.TUTBTN.w) startTutorial();
       else spaceAction();
     }
@@ -2242,10 +2261,34 @@ window.addEventListener('keyup', e => {
   window.addEventListener('contextmenu', e => e.preventDefault());
 })();
 
+// ---------- Fullscreen (Android/desktop API; iOS: Add to Home Screen) ----------
+const fsProbe = document.createElement('div');
+fsProbe.style.cssText = 'position:fixed;top:0;left:0;height:0;padding-top:env(safe-area-inset-top);pointer-events:none';
+document.body.appendChild(fsProbe);
+let fsToast = null;
+function fsActive(){ return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+function fsRect(){
+  const sat = parseFloat(getComputedStyle(fsProbe).paddingTop) || 0;   // notch/status-bar under standalone
+  return { x: W - 158, y: 10 + sat, w: 146, h: 26 };
+}
+function toggleFullscreen(){
+  const d = document;
+  if (fsActive()){ const ex = d.exitFullscreen || d.webkitExitFullscreen; if (ex) ex.call(d); return; }
+  const el = d.documentElement, fn = el.requestFullscreen || el.webkitRequestFullscreen;
+  if (fn){
+    try { const p = fn.call(el, { navigationUI: 'hide' }); if (p && p.catch) p.catch(() => {}); return; }
+    catch (e){ /* fall through to the hint */ }
+  }
+  fsToast = { msg: 'FULLSCREEN UNAVAILABLE HERE \u2014 ON IPHONE: SHARE \u25B8 ADD TO HOME SCREEN', t: 4.5 };
+}
+document.addEventListener('fullscreenchange', () => { try { resize(); } catch (e){} });
+document.addEventListener('webkitfullscreenchange', () => { try { resize(); } catch (e){} });
+
 // ---------- Main loop ----------
 let last = performance.now();
 function frame(now){
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (fsToast){ fsToast.t -= dt; if (fsToast.t <= 0) fsToast = null; }
   if (window.innerWidth !== W || window.innerHeight !== H) resize();   // self-heal mobile viewport/rotation changes
   if (G){
     if (G.phase === 'menu'){ G.camX += 70*dt; G.sleigh.x = G.camX + 260; G.sleigh.y = H*0.3 + Math.sin(G.t2*0.9)*30; ensureStructures(); }

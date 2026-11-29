@@ -6,21 +6,26 @@
 <title>SLEIGHER — Reign in Sleigh</title>
 <style>
   html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#070b21;font-family:ui-rounded,"Segoe UI",system-ui,sans-serif}
-  canvas{display:block}
-  #tbtns{position:fixed;right:14px;bottom:14px;display:none;gap:10px;z-index:5}
-  #tbtns button{width:64px;height:64px;border-radius:50%;border:2px solid #fff3;font-size:26px;background:#ffffff1c;color:#fff;touch-action:none;-webkit-user-select:none;user-select:none}
-  @media (pointer:coarse){#tbtns{display:flex}}
+  canvas{display:block;touch-action:none;-webkit-touch-callout:none}
+  body{margin:0;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+  #tcpad{position:fixed;left:18px;bottom:20px;width:136px;height:136px;border-radius:50%;display:none;z-index:6;
+    background:radial-gradient(circle at 50% 45%, #ffffff26, #ffffff0d 70%);border:2px solid #ffffff38;
+    pointer-events:auto;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+  #tknob{position:absolute;left:50%;top:50%;width:60px;height:60px;margin:-30px 0 0 -30px;border-radius:50%;
+    background:radial-gradient(circle at 40% 35%, #ffffffd8, #b9c6dd 75%);box-shadow:0 3px 10px #0008;pointer-events:none}
+  #tcdrop{position:fixed;left:178px;bottom:44px;width:92px;height:92px;border-radius:50%;display:none;z-index:6;
+    border:2px solid #ffd23d66;background:radial-gradient(circle at 42% 36%, #e63946, #8f0f22 78%);color:#fff;font-size:34px;line-height:1;
+    pointer-events:auto;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
+    align-items:center;justify-content:center;flex-direction:column;padding:0}
+  #tcdrop span{font-size:10px;letter-spacing:2px;font-weight:700;margin-top:3px}
+  #tcdrop:active{transform:scale(.94)}
+  @media (pointer:coarse){#tcpad{display:block}#tcdrop{display:flex}}
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="tbtns">
-  <button data-k="left">◀</button>
-  <button data-k="down">▼</button>
-  <button data-k="drop">🎁</button>
-  <button data-k="up">▲</button>
-  <button data-k="right">▶</button>
-</div>
+<div id="tcpad"><div id="tknob"></div></div>
+<button id="tcdrop">🎁<span>DROP</span></button>
 <script>
 "use strict";
 (() => {
@@ -260,6 +265,7 @@ function startLevel(n, spiritVal, keepScore){
     streak: 0, bestStreak: (prev && prev.bestStreak) || 0,
     shake: 0, flash: 0, redFlash: 0, doomedT: 0, boomT: 0, crashCause: null,
     deer: null, crashSite: null, bannerT: 0, winNull: null, spdMul: 1, spdTgt: 1,
+    cars: [], carBag: [],
     planes: [], lastPlaneX: 0,
   };
   G.vx = G.cfg.speed;
@@ -613,6 +619,24 @@ function step(dt){
     p.y = p.by + Math.sin(G.t2*0.7 + p.ph) * (AIRC[p.kind] || AIRC.jet).amp
         + (p.kind === 'heli' ? Math.sin(G.t2*3.1 + p.ph) * 1.5 : 0); }
   if (G.planes.length) G.planes = G.planes.filter(p => p.x > G.camX - 500 && p.x < G.sleigh.x + 4400);
+  // street traffic: 1-2 cars max, each patrolling back and forth over its stretch of road
+  for (const c of G.cars){
+    c.x += c.dir * c.spd * dt;
+    if (c.x < c.a){ c.x = c.a; c.dir = 1; }
+    else if (c.x > c.b){ c.x = c.b; c.dir = -1; }
+  }
+  if (G.cars.length) G.cars = G.cars.filter(c => c.b > G.camX - 260);
+  const wantCars = G.level >= 2 ? 2 : 1;
+  while (G.cars.length < wantCars){
+    if (!G.carBag.length){
+      const s = CAR_KINDS.slice();                                   // shuffled bag => all six models cycle
+      for (let i = s.length - 1; i > 0; i--){ const j = (G.rng() * (i + 1)) | 0; const t = s[i]; s[i] = s[j]; s[j] = t; }
+      G.carBag = s;
+    }
+    const cx = G.camX + W + 70 + G.rng() * 320;
+    G.cars.push({ kind: G.carBag.pop(), x: cx, a: cx - 160 - G.rng() * 240, b: cx + 320 + G.rng() * 460,
+                  dir: G.rng() < 0.5 ? 1 : -1, spd: 42 + G.rng() * 46, ph: G.rng() * 7 });
+  }
 
   if (!G.gift && !(G.queue && G.queue.length) && !G.target && G.bagLeft > 0) pickTarget();
   else if (G.gift && G.target && G.queue && G.queue.length){
@@ -970,6 +994,109 @@ const AIRC = {
   liner: {hw:48, hh:14, cdx:62, cdy:26, amp:5, spdB:2.1,  spdF:1.25, glyph:'✈',  fs:17, tag:['CLIPPED BY A DREAMLINER','HEAD-ON WITH A DREAMLINER']},
   jumbo: {hw:68, hh:20, cdx:82, cdy:32, amp:3, spdB:2.35, spdF:1.35, glyph:'✈',  fs:21, tag:['CLIPPED BY A JUMBO JET','HEAD-ON WITH A CARGO JUMBO']},
 };
+// ---------------- street traffic: decorative 1980s-90s cars below the houses ----------------
+const CAR_KINDS = ['vic81','silverado86','accord98','taurus96','policivic97','granfury83'];
+let CAR_ROLL = 0;   // set per-car before draw so wheel spokes roll with travel
+function carWheel(x, hub){
+  ctx.fillStyle = '#0d1017'; ctx.beginPath(); ctx.arc(x, -5, 5.5, 0, TAU); ctx.fill();
+  ctx.fillStyle = hub || '#39415a'; ctx.beginPath(); ctx.arc(x, -5, 2.3, 0, TAU); ctx.fill();
+  const a = CAR_ROLL * 0.25 + x;   // rolling spoke cue (dir handled by the mirrored transform)
+  ctx.fillStyle = '#8b95ab'; ctx.fillRect(x + Math.cos(a) * 3.2 - 0.8, -5 + Math.sin(a) * 3.2 - 0.8, 1.6, 1.6);
+}
+function carGlass(x, y, w, h){ ctx.fillStyle = '#20335a'; ctx.fillRect(x, y, w, h);
+  ctx.fillStyle = 'rgba(180,210,255,0.16)'; ctx.fillRect(x, y, w * 0.45, h); }
+function carBumpers(xr, xf){ ctx.fillStyle = '#b9c2d4'; ctx.fillRect(xr, -10, 5, 4); ctx.fillRect(xf, -10, 5, 4); }
+function carLights(xFront, xRear){ ctx.fillStyle = '#ffe9a8'; ctx.fillRect(xFront, -14, 3, 3.5);
+  ctx.fillStyle = '#ff3b30'; ctx.fillRect(xRear, -14, 2.5, 3.5); }
+function carRR(x, y, w, h, r){ ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(x, y, w, h, r); else ctx.rect(x, y, w, h); ctx.fill(); }
+const CARART = {
+  // 1981 Ford LTD Crown Victoria — long formal sedan, cream w/ vinyl roof
+  vic81: { len: 62, draw(){
+    ctx.fillStyle = '#e4dac2'; ctx.fillRect(2, -17, 56, 9);
+    ctx.beginPath(); ctx.moveTo(15, -17); ctx.lineTo(19, -28); ctx.lineTo(43, -28); ctx.lineTo(47, -17); ctx.closePath(); ctx.fill();
+    carGlass(20, -26, 9, 8); carGlass(33, -26, 9, 8);
+    ctx.fillStyle = '#2c313f'; ctx.fillRect(18, -29.5, 25, 2.5);        // vinyl roof
+    ctx.fillStyle = '#8a8370'; ctx.fillRect(2, -11.5, 56, 1.2);
+    carBumpers(-1, 56); carLights(57.5, 1);
+    carWheel(14); carWheel(47);
+  }},
+  // 1986 Chevrolet Silverado — boxy OBS pickup, red two-tone
+  silverado86: { len: 62, draw(){
+    ctx.fillStyle = '#b3202e';
+    ctx.fillRect(4, -16, 22, 7);                                        // bed side
+    ctx.fillStyle = '#7c1520'; ctx.fillRect(4, -17.5, 22, 2.5);         // open bed rail cap
+    ctx.beginPath(); ctx.moveTo(26, -17); ctx.lineTo(26, -28); ctx.lineTo(43, -28); ctx.lineTo(45, -17); ctx.closePath(); ctx.fill();
+    ctx.fillRect(45, -18, 12, 4);                                       // hood
+    carGlass(29, -26, 12, 8);
+    ctx.fillStyle = '#e8edf5'; ctx.fillRect(4, -12.5, 52, 1.8);         // white two-tone stripe
+    carBumpers(0, 55); carLights(56, 2);
+    carWheel(13); carWheel(48);
+  }},
+  // 1998 Honda Accord Coupe — sleek low silver two-door
+  accord98: { len: 55, draw(){
+    ctx.fillStyle = '#c7cfdc'; ctx.fillRect(3, -15, 48, 7);
+    ctx.beginPath(); ctx.moveTo(16, -15); ctx.quadraticCurveTo(21, -25, 30, -25);
+    ctx.lineTo(37, -25); ctx.quadraticCurveTo(44, -24, 46, -15); ctx.closePath(); ctx.fill();
+    carGlass(24, -23, 13, 7); carGlass(16.5, -23, 6, 7);
+    ctx.fillStyle = '#96a0b3'; ctx.fillRect(3, -10.5, 48, 1.2);
+    ctx.fillStyle = '#96a0b3'; ctx.fillRect(1, -11, 5, 3.5); ctx.fillRect(47, -11, 5, 3.5);
+    carLights(49.5, 2);
+    carWheel(12, '#8f98ac'); carWheel(40, '#8f98ac');
+  }},
+  // 1996 Ford Taurus GL Wagon — the round "soap bar", long teal roof
+  taurus96: { len: 60, draw(){
+    ctx.fillStyle = '#2f7079'; carRR(2, -16, 54, 9, 4);
+    carRR(9, -26, 36, 11, 5);                                          // long rounded wagon cabin
+    carGlass(12, -24, 10, 7); carGlass(24, -24, 10, 7); carGlass(36, -24, 6, 7);
+    ctx.fillStyle = '#255a62'; ctx.fillRect(9, -16, 36, 1.5);
+    carBumpers(0, 52); carLights(54, 1.5);
+    carWheel(13); carWheel(43);
+  }},
+  // 1997 Ford Crown Victoria Police Interceptor — black & white, flashing bar
+  policivic97: { len: 62, draw(t2, ph){
+    ctx.fillStyle = '#12141a'; ctx.fillRect(2, -17, 56, 9);
+    ctx.beginPath(); ctx.moveTo(15, -17); ctx.lineTo(19, -28); ctx.lineTo(43, -28); ctx.lineTo(47, -17); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#e8edf5'; ctx.fillRect(29, -17, 16, 8);            // white front doors
+    carGlass(20, -26, 9, 8); carGlass(33, -26, 9, 8);
+    ctx.fillStyle = '#ffd23d'; ctx.save(); ctx.translate(37, -12.5); ctx.rotate(Math.PI/4);
+    ctx.fillRect(-1.7, -1.7, 3.4, 3.4); ctx.restore();                  // gold door seal
+    const on = (t2 * 3.2 + ph) % 1 < 0.5;
+    ctx.fillStyle = on ? '#ff3b30' : '#6d1a14'; ctx.fillRect(25, -31.5, 6, 3.5);
+    ctx.fillStyle = on ? '#173257' : '#3f8cff'; ctx.fillRect(31.5, -31.5, 6, 3.5);
+    ctx.fillStyle = '#1a1d26'; ctx.fillRect(56, -16, 3, 6);             // push bar
+    carLights(57.5, 1);
+    carWheel(14, '#20242e'); carWheel(47, '#20242e');
+  }},
+  // 1983 Plymouth Gran Fury police — boxy white body, black hood
+  granfury83: { len: 60, draw(t2, ph){
+    ctx.fillStyle = '#e8edf5'; ctx.fillRect(2, -17, 54, 9);
+    ctx.beginPath(); ctx.moveTo(14, -17); ctx.lineTo(17, -27); ctx.lineTo(41, -27); ctx.lineTo(44, -17); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#14161c'; ctx.fillRect(44, -18, 12, 4);            // black hood
+    carGlass(18, -25, 9, 7); carGlass(31, -25, 9, 7);
+    ctx.fillStyle = '#14161c'; ctx.fillRect(2, -11.5, 54, 1.6);         // rocker stripe
+    const on = (t2 * 3.2 + ph) % 1 >= 0.5;
+    ctx.fillStyle = on ? '#ff3b30' : '#6d1a14'; ctx.fillRect(24, -30.5, 6, 3.5);
+    ctx.fillStyle = on ? '#173257' : '#3f8cff'; ctx.fillRect(30.5, -30.5, 6, 3.5);
+    carBumpers(0, 53); carLights(56, 1);
+    carWheel(13); carWheel(44);
+  }},
+};
+function drawRoadCars(){
+  const rt = groundY + 14;
+  ctx.fillStyle = '#262b3a'; ctx.fillRect(G.camX - 20, rt, W + 40, 30);
+  ctx.fillStyle = 'rgba(235,242,255,0.5)'; ctx.fillRect(G.camX - 20, rt - 2, W + 40, 3);   // plowed snow bank
+  ctx.fillStyle = 'rgba(255,255,255,0.07)'; ctx.fillRect(G.camX - 20, rt + 27, W + 40, 3); // curb shade
+  ctx.fillStyle = 'rgba(10,12,20,0.35)'; ctx.fillRect(G.camX - 20, rt + 2, W + 40, 2);     // far road edge shade
+  for (const c of G.cars){
+    const M = CARART[c.kind]; if (!M) continue;
+    if (c.x + M.len < G.camX - 40 || c.x - M.len > G.camX + W + 40) continue;
+    CAR_ROLL = c.x;
+    ctx.save(); ctx.translate(c.x, rt + 26); ctx.scale(c.dir, 1); ctx.translate(-M.len / 2, 0);
+    M.draw(G.t2, c.ph);
+    ctx.restore();
+  }
+}
 function drawPlane(p){
   const k = p.kind || 'jet';
   if (k === 'heli') return drawHeli(p);
@@ -1026,41 +1153,47 @@ function drawHeli(p){
 // 747-class jumbo: double-size twin-deck hump, 4 engines (2 visible), tall tail, contrail
 function drawJumbo(p){
   ctx.save(); ctx.translate(p.x, p.y); ctx.scale(p.dir, 1);
-  ctx.fillStyle = 'rgba(235,242,255,0.20)'; ctx.fillRect(-190,-2, 96, 4);                        // contrail
-  ctx.fillStyle = 'rgba(235,242,255,0.10)'; ctx.fillRect(-290,-1, 100, 2);
-  ctx.fillStyle = '#f2f5fc'; ctx.beginPath(); ctx.ellipse(0, 0, 62, 11, 0, 0, TAU); ctx.fill();  // main deck
-  ctx.beginPath(); ctx.ellipse(24, -11, 24, 8, 0, 0, TAU); ctx.fill();                           // upper deck hump
-  ctx.fillStyle = '#b8281f'; ctx.beginPath(); ctx.moveTo(-50,-4); ctx.lineTo(-44,-34); ctx.lineTo(-26,-34); ctx.lineTo(-32,-2); ctx.closePath(); ctx.fill();
-  ctx.fillStyle = '#c9d4e8'; ctx.beginPath(); ctx.moveTo(-8,4); ctx.lineTo(26,26); ctx.lineTo(38,26); ctx.lineTo(10,4); ctx.closePath(); ctx.fill(); // wing
-  ctx.fillStyle = '#33405c';                                                                  // engines x2
-  ctx.beginPath(); ctx.ellipse(16,12, 10, 6, 0, 0, TAU); ctx.fill();
-  ctx.beginPath(); ctx.ellipse(-6,13, 9, 5, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = 'rgba(235,242,255,0.22)'; ctx.fillRect(-230,-2, 147, 5);                       // contrail (touches tail)
+  ctx.fillStyle = 'rgba(235,242,255,0.10)'; ctx.fillRect(-340,-1, 112, 3);
+  ctx.strokeStyle = '#aebbdc'; ctx.lineWidth = 1.5;
+  ctx.fillStyle = '#e9eff8'; ctx.beginPath(); ctx.ellipse(0, 0, 78, 14, 0, 0, TAU); ctx.fill(); ctx.stroke();  // main deck
+  ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.ellipse(32, -15, 28, 10, 0, 0, TAU); ctx.fill(); ctx.stroke(); // upper-deck hump (contrast + outline)
+  ctx.fillStyle = '#b8281f'; ctx.beginPath(); ctx.moveTo(-60,-5); ctx.lineTo(-52,-46); ctx.lineTo(-30,-46); ctx.lineTo(-38,-3); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#c9d4e8'; ctx.beginPath(); ctx.moveTo(-10,5); ctx.lineTo(30,32); ctx.lineTo(46,32); ctx.lineTo(12,5); ctx.closePath(); ctx.fill(); // wing
+  ctx.fillStyle = '#33405c'; ctx.fillRect(16,8, 6, 8); ctx.fillRect(-12,10, 5, 8);               // pylons
+  ctx.fillStyle = '#33405c';                                                                    // big engines slung under wing
+  ctx.beginPath(); ctx.ellipse(20,20, 13, 8, 0, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(-9,22, 11, 7, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#9fb4d8';
+  ctx.beginPath(); ctx.ellipse(25,20, 4, 5, 0, 0, TAU); ctx.fill(); ctx.beginPath(); ctx.ellipse(-4,22, 3.4, 4, 0, 0, TAU); ctx.fill(); // fan faces
   ctx.fillStyle = '#33486e';
-  for (let x=-34; x<=44; x+=8) ctx.fillRect(x, -2, 3, 3);                                       // windows
-  for (let x=12; x<=38; x+=8) ctx.fillRect(x, -12, 3, 3);                                       // upper deck
-  ctx.fillStyle = '#b8281f'; ctx.fillRect(52,-6, 10, 7);                                        // nose stripe
+  for (let x=-42; x<=56; x+=10) ctx.fillRect(x, -3, 4, 4);                                       // main-deck windows
+  for (let x=16; x<=50; x+=9) ctx.fillRect(x, -17, 4, 4);                                        // upper-deck windows
+  ctx.fillStyle = '#b8281f'; ctx.fillRect(64,-7, 13, 9);                                         // nose stripe
   if ((G.t2*2.2 + p.ph) % 1 < 0.55){
     ctx.save(); ctx.shadowColor = 'rgba(255,60,40,1)'; ctx.shadowBlur = 10;
-    ctx.fillStyle = '#ff4030'; ctx.beginPath(); ctx.arc(-44,-32, 3, 0, TAU); ctx.fill();
-    ctx.beginPath(); ctx.arc(38,26, 2.4, 0, TAU); ctx.fill(); ctx.restore();
+    ctx.fillStyle = '#ff4030'; ctx.beginPath(); ctx.arc(-52,-44, 3, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.arc(46,32, 2.6, 0, TAU); ctx.fill(); ctx.restore();
   }
   ctx.restore();
 }
-// Dreamliner: sleek long tube, raked swept wing, two big engines, raked tail
+// Dreamliner: sleek long tube, raked swept wing, big engine on pylon, raked tail
 function drawLiner(p){
   ctx.save(); ctx.translate(p.x, p.y); ctx.scale(p.dir, 1);
-  ctx.fillStyle = 'rgba(235,242,255,0.14)'; ctx.fillRect(-150,-1, 80, 3);
-  ctx.fillStyle = '#eef2fa'; ctx.beginPath(); ctx.ellipse(0, 0, 46, 7.5, 0, 0, TAU); ctx.fill();
-  ctx.fillStyle = '#2b3a66'; ctx.beginPath(); ctx.moveTo(-38,-3); ctx.lineTo(-32,-21); ctx.lineTo(-22,-21); ctx.lineTo(-26,-1); ctx.closePath(); ctx.fill();
-  ctx.fillStyle = '#c9d4e8'; ctx.beginPath(); ctx.moveTo(-6,3); ctx.lineTo(16,20); ctx.lineTo(26,21); ctx.lineTo(6,3); ctx.closePath(); ctx.fill();
-  ctx.fillStyle = '#1d2740'; ctx.beginPath(); ctx.ellipse(12,11, 7.5, 5, 0.15, 0, TAU); ctx.fill();   // big gapper engine
-  ctx.fillStyle = '#9fb4d8'; ctx.beginPath(); ctx.ellipse(15,11, 3, 3.4, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = 'rgba(235,242,255,0.14)'; ctx.fillRect(-148,-1, 102, 3);                       // contrail (touches tail)
+  ctx.strokeStyle = '#aebbdc'; ctx.lineWidth = 1.5;
+  ctx.fillStyle = '#eef3fb'; ctx.beginPath(); ctx.ellipse(0, 0, 52, 8, 0, 0, TAU); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#2b3a66'; ctx.beginPath(); ctx.moveTo(-44,-3); ctx.lineTo(-34,-26); ctx.lineTo(-22,-26); ctx.lineTo(-28,-1); ctx.closePath(); ctx.fill(); // raked tail
+  ctx.fillStyle = '#9fb0d4'; ctx.beginPath(); ctx.moveTo(-2,4); ctx.lineTo(30,30); ctx.lineTo(48,31); ctx.lineTo(14,4); ctx.closePath(); ctx.fill(); // big swept wing
+  ctx.fillStyle = '#33405c'; ctx.fillRect(20,8, 6, 10);                                          // pylon
+  ctx.fillStyle = '#1d2740'; ctx.beginPath(); ctx.ellipse(24,20, 12, 7.5, 0.12, 0, TAU); ctx.fill();   // gapper engine on wing
+  ctx.fillStyle = '#9fb4d8'; ctx.beginPath(); ctx.ellipse(29,20, 4, 5, 0, 0, TAU); ctx.fill();
   ctx.fillStyle = '#2b3a66';
-  for (let x=-26; x<=32; x+=7) ctx.fillRect(x, -1.5, 2.6, 2.6);                                 // window band
-  ctx.fillStyle = '#2b3a66'; ctx.beginPath(); ctx.moveTo(30,-6); ctx.quadraticCurveTo(44,-7, 46,0); ctx.lineTo(34,2); ctx.closePath(); ctx.fill(); // raked nose
+  for (let x=-30; x<=36; x+=7) ctx.fillRect(x, -1.5, 3.2, 3.2);                                  // window band
+  ctx.fillStyle = '#2b3a66'; ctx.beginPath(); ctx.moveTo(34,-6); ctx.quadraticCurveTo(50,-8, 52,0); ctx.lineTo(38,2); ctx.closePath(); ctx.fill(); // raked nose
   if ((G.t2*2.2 + p.ph) % 1 < 0.55){
     ctx.save(); ctx.shadowColor = 'rgba(255,60,40,1)'; ctx.shadowBlur = 9;
-    ctx.fillStyle = '#ff4030'; ctx.beginPath(); ctx.arc(-32,-20, 2.6, 0, TAU); ctx.fill(); ctx.restore();
+    ctx.fillStyle = '#ff4030'; ctx.beginPath(); ctx.arc(-34,-25, 2.6, 0, TAU); ctx.fill(); ctx.restore();
   }
   ctx.restore();
 }
@@ -1295,10 +1428,11 @@ function drawHUD(){
   if (G.t - G.bannerT < 2.8 && G.phase === 'play'){
     const a = (G.t - G.bannerT) < 0.4 ? (G.t - G.bannerT)/0.4 : G.t - G.bannerT > 2.2 ? (2.8-(G.t-G.bannerT))/0.6 : 1;
     ctx.globalAlpha = Math.max(0,a);
-    ctx.fillStyle = '#fff'; ctx.font = 'bold 30px system-ui'; ctx.textAlign = 'center';
-    ctx.fillText('LEVEL ' + G.level + ' — ' + G.cfg.name, W/2, H*0.24);
+    const bf = Math.max(17, Math.min(30, Math.round(W * 0.045)));
+    ctx.fillStyle = '#fff'; ctx.font = 'bold ' + bf + 'px system-ui'; ctx.textAlign = 'center';
+    ctx.fillText('LEVEL ' + G.level + ' — ' + G.cfg.name, W/2, H*0.28);
     ctx.font = '14px system-ui'; ctx.fillStyle = '#cdd8ef';
-    ctx.fillText('deliver the whole bag · keep spirit above 60%', W/2, H*0.24 + 26);
+    ctx.fillText('deliver the whole bag · keep spirit above 60%', W/2, H*0.28 + bf + 4);
     ctx.globalAlpha = 1;
   }
 }
@@ -1321,7 +1455,7 @@ function drawMenu(){
   lines.forEach((L,i)=>ctx.fillText(L, W/2, H*0.30 + 108*clamp(W/700, 0.62, 1.25) + 86 + i*22));
   ctx.fillStyle = Math.sin(G.t2*5) > 0 ? '#ffd23d' : '#fff';
   ctx.font = 'bold 20px system-ui';
-  ctx.fillText('PRESS SPACE TO FLY', W/2, H*0.88);
+  ctx.fillText('SPACE OR TAP TO FLY', W/2, H*0.88);
 }
 function drawOver(){
   ctx.fillStyle = 'rgba(8,4,6,0.78)'; ctx.fillRect(0,0,W,H);
@@ -1335,7 +1469,7 @@ function drawOver(){
   ctx.fillText('SCORE ' + G.score + '  ·  LEVEL ' + G.level + '  ·  DELIVERED ' + G.delivered + '  ·  MISSED ' + G.misses + '  ·  SKIPPED ' + G.skips, W/2, H*0.46 + 60);
   ctx.fillStyle = Math.sin(G.t2*5) > 0 ? '#ffd23d' : '#fff';
   ctx.font = 'bold 18px system-ui';
-  ctx.fillText('PRESS ENTER — RESTART FROM LEVEL 1', W/2, H*0.68);
+  ctx.fillText('ENTER OR TAP — RESTART FROM LEVEL 1', W/2, H*0.68);
 }
 function drawLevelClear(){
   ctx.fillStyle = 'rgba(4,12,10,0.78)'; ctx.fillRect(0,0,W,H);
@@ -1347,7 +1481,7 @@ function drawLevelClear(){
   ctx.fillText('Spirit ' + Math.round(G.spirit) + '% carries into the next night · SCORE ' + G.score, W/2, H*0.46 + 30);
   ctx.fillStyle = Math.sin(G.t2*5) > 0 ? '#ffd23d' : '#fff';
   ctx.font = 'bold 18px system-ui';
-  ctx.fillText('PRESS ENTER — LEVEL ' + (G.level+1) + ': ' + levelCfg(G.level+1).name, W/2, H*0.60);
+  ctx.fillText('ENTER OR TAP — LEVEL ' + (G.level+1) + ': ' + levelCfg(G.level+1).name, W/2, H*0.60);
 }
 function drawLevelFail(){
   ctx.fillStyle = 'rgba(14,8,4,0.8)'; ctx.fillRect(0,0,W,H);
@@ -1359,7 +1493,7 @@ function drawLevelFail(){
   ctx.fillText('The bag is empty but you need more than 60% to save Christmas. Refly level ' + G.level + '.', W/2, H*0.46 + 30);
   ctx.fillStyle = Math.sin(G.t2*5) > 0 ? '#ffd23d' : '#fff';
   ctx.font = 'bold 18px system-ui';
-  ctx.fillText('PRESS ENTER — REFLY LEVEL ' + G.level, W/2, H*0.60);
+  ctx.fillText('ENTER OR TAP — REFLY LEVEL ' + G.level, W/2, H*0.60);
 }
 
 function render(){
@@ -1383,6 +1517,7 @@ function render(){
     if (h.x + h.w < G.camX - 160 || h.x > G.camX + W + 160) continue;
     drawHouse(h);
   }
+  drawRoadCars();
   drawZoneMarker();
   if (G.phase === 'play' && !G.paused) drawCone();
   drawFalling();
@@ -1409,7 +1544,7 @@ function render(){
   if (G.phase === 'menu') drawMenu();
   else {
     drawHUD();
-    if (G.paused){ ctx.fillStyle = 'rgba(4,6,18,0.6)'; ctx.fillRect(0,0,W,H); ctx.fillStyle='#fff'; ctx.font='bold 28px system-ui'; ctx.textAlign='center'; ctx.fillText('PAUSED', W/2, H/2); }
+    if (G.paused){ ctx.fillStyle = 'rgba(4,6,18,0.6)'; ctx.fillRect(0,0,W,H); ctx.fillStyle='#fff'; ctx.font='bold 28px system-ui'; ctx.textAlign='center';  ctx.fillText('PAUSED — TAP OR PRESS P TO RESUME', W/2, H/2); }
     if (G.phase === 'over') drawOver();
     if (G.phase === 'levelclear') drawLevelClear();
     if (G.phase === 'levelfail') drawLevelFail();
@@ -1448,19 +1583,49 @@ window.addEventListener('keyup', e => {
   if (['ArrowRight','KeyD'].includes(e.code)) keys.right = false;
   if (['ArrowLeft','KeyA'].includes(e.code)) keys.left = false;
 });
-for (const btn of document.querySelectorAll('#tbtns button')){
-  const k = btn.dataset.k;
-  const dn = e => { e.preventDefault();
-    if (k === 'drop'){ spaceAction(); }
-    else keys[k] = true; };
-  const up = e => { e.preventDefault(); if (k !== 'drop') keys[k] = false; };
-  btn.addEventListener('pointerdown', dn); btn.addEventListener('pointerup', up); btn.addEventListener('pointercancel', up);
-}
+// ---- touch controls: left thumb pad (fly + throttle) and drop button ----
+(function(){
+  const pad = document.getElementById('tcpad'), knob = document.getElementById('tknob');
+  if (!pad) return;
+  let pid = null; const R = 44;
+  const setFrom = (dx, dy) => {
+    const d = Math.hypot(dx, dy);
+    if (d > 14){
+      const k = Math.min(d, R) / d;
+      knob.style.transform = 'translate(' + (dx*k).toFixed(1) + 'px,' + (dy*k).toFixed(1) + 'px)';
+      keys.up = dy < -14; keys.down = dy > 14; keys.right = dx > 22; keys.left = dx < -22;
+    } else {
+      knob.style.transform = 'translate(0,0)';
+      keys.up = keys.down = keys.left = keys.right = false;
+    }
+  };
+  const center = () => { const r = pad.getBoundingClientRect(); return {x: r.left + r.width/2, y: r.top + r.height/2}; };
+  const clearKeys = () => { knob.style.transform = 'translate(0,0)'; keys.up = keys.down = keys.left = keys.right = false; };
+  pad.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); pid = e.pointerId;
+    try { pad.setPointerCapture(pid); } catch (_){}
+    const c = center(); setFrom(e.clientX - c.x, e.clientY - c.y); });
+  pad.addEventListener('pointermove', e => { if (pid !== e.pointerId) return; e.preventDefault();
+    const c = center(); setFrom(e.clientX - c.x, e.clientY - c.y); });
+  const rel = e => { if (pid !== e.pointerId) return; pid = null; clearKeys(); };
+  pad.addEventListener('pointerup', rel); pad.addEventListener('pointercancel', rel);
+  const drop = document.getElementById('tcdrop');
+  if (drop) drop.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); spaceAction(); });
+  // ---- screen taps: start / pause / next level (outside the controls) ----
+  window.addEventListener('pointerdown', e => {
+    if (e.target && e.target.closest && e.target.closest('#tcpad,#tcdrop')) return;
+    if (!G) return;
+    if (G.phase === 'menu') spaceAction();
+    else if (G.phase === 'play') G.paused = !G.paused;
+    else if (G.phase === 'levelclear' || G.phase === 'levelfail' || G.phase === 'over') enterAction();
+  });
+  window.addEventListener('contextmenu', e => e.preventDefault());
+})();
 
 // ---------- Main loop ----------
 let last = performance.now();
 function frame(now){
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (window.innerWidth !== W || window.innerHeight !== H) resize();   // self-heal mobile viewport/rotation changes
   if (G){
     if (G.phase === 'menu'){ G.camX += 70*dt; G.sleigh.x = G.camX + 260; G.sleigh.y = H*0.3 + Math.sin(G.t2*0.9)*30; ensureStructures(); }
   }
@@ -1479,6 +1644,7 @@ G = { phase:'menu', t:0, t2:0, camX:0, baseSeed:(Math.random()*1e9)|0, level:1,
       sleigh:{x:0,y:200,vy:0,tilt:0}, wind:0, vx:60, spirit:100, gift:null, queue:null,
       fallings:[], target:null, deer:null, paused:false, shake:0, flash:0, redFlash:0,
       crashed:null, crashCause:null, doomedT:0, boomT:0, crashSite:null, bannerT:-9, winNull:null,
+      cars: [], carBag: [],
       bagLeft:0, delivered:0, misses:0, skips:0, streak:0, bestStreak:0, score:0, levelStartSpirit:100, baseS:0 };
 ensureStructures();
 requestAnimationFrame(frame);
@@ -1497,7 +1663,8 @@ window.SLEIGH = {
     zone: G.gift ? G.gift.zone : null,
     zpos: (G.gift && G.target) ? zonePos(G.target, G.gift.zone) : null,
     fallings: G.fallings.length, obstacles: G.obstacles.length, houses: G.houses.length,
-    spdMul: G.spdMul || 1, spdTgt: G.spdTgt || 1, vx: Math.round(G.vx),
+    cars: (G.cars || []).map(c => ({x: Math.round(c.x), kind: c.kind, dir: c.dir, a: Math.round(c.a), b: Math.round(c.b)})),
+    spdMul: G.spdMul || 1, spdTgt: G.spdTgt || 1, vx: Math.round(G.vx), paused: !!G.paused,
     planes: (G.planes||[]).map(p => { const A = AIRC[p.kind] || AIRC.jet;
       return [Math.round(p.x-A.hw), Math.round(p.x+A.hw), Math.round(p.y-A.hh), Math.round(p.y+A.hh), p.dir, p.kind||'jet']; }),
     obs: G.obstacles.filter(o => (o.x+o.w) > G.sleigh.x - 100 && o.x < G.sleigh.x + 1400)
@@ -1507,6 +1674,7 @@ window.SLEIGH = {
   window(){ return dropWindow(); },
   enter(){ enterAction(); },
   dbg(){ return { lastFloats: floats.slice(-3), parts: particles.length }; },
+  g(){ return G; },   // harness hook
   config: CONFIG,
   toMenu(){ if (G.phase==='play') SND.stopMusic(); G.phase='menu'; },
 };

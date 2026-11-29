@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
-<title>SLEIGHER — Reign in Sleigh</title>
+<title>SLEIGHER — Reign in Snow</title>
 <style>
   html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#070b21;font-family:ui-rounded,"Segoe UI",system-ui,sans-serif}
   canvas{display:block;touch-action:none;-webkit-touch-callout:none}
@@ -32,7 +32,7 @@
 const cvs = document.getElementById('c');
 const ctx = cvs.getContext('2d');
 const TAU = Math.PI * 2;
-let W = 800, H = 600, DPR = 1, groundY = 500;
+let W = 800, H = 600, DPR = 1, groundY = 500, wScale = 1;
 
 function resize(){
   DPR = Math.min(2, window.devicePixelRatio || 1);
@@ -40,6 +40,7 @@ function resize(){
   cvs.width = Math.round(W * DPR); cvs.height = Math.round(H * DPR);
   cvs.style.width = W + 'px'; cvs.style.height = H + 'px';
   groundY = H - 56;
+  wScale = clamp(H / 720, 0.58, 1);   // shrink the world on short (landscape-phone) viewports
   window.TUTBTN = tutBtnRect(W, H);   // live before the first painted frame
   if (G && G.sleigh) G.sleigh.y = clamp(G.sleigh.y, 70, groundY - 20);
 }
@@ -65,11 +66,11 @@ const CONFIG = {
   famFull: 10, famPartial: 5, passLine: 60,
   sleighHitR: 14,
 };
-const LEVEL_NAMES = ['REIGN IN SLEIGH','RAINING GIFTS','SOUTH OF CHRISTMAS','MANDATORY DELIVERY','SEASONS IN THE ABYSNOW','WARM ENSEMBLE','UNDISPUTED ALTITUDE','FLY BY THE SLEIGH'];
+const LEVEL_NAMES = ['REIGN IN SNOW','RAINING GIFTS','SOUTH OF CHRISTMAS','MANDATORY DELIVERY','SEASONS IN THE ABYSNOW','WARM ENSEMBLE','UNDISPUTED ALTITUDE','FLY BY THE SLEIGH'];
 function levelCfg(n){
-  const ceilT = 235, ceilS = 250, ceilTree = 230;   // min y of tower / skyscraper / tree tops — keeps an air lane above the skyline
-  const towerTop = Math.max(ceilT, groundY - (300 + 55*n));
-  const skyTop   = Math.max(ceilS, groundY - (480 + 80*n));
+  const ceilT = 70 + 165*wScale, ceilS = 70 + 180*wScale, ceilTree = 70 + 160*wScale;   // min y of tower / skyscraper / tree tops — keeps an air lane above the skyline
+  const towerTop = Math.max(ceilT, groundY - (300 + 55*n) * wScale);
+  const skyTop   = Math.max(ceilS, groundY - (480 + 80*n) * wScale);
   return {
     bag: Math.min(30, 20 + 2*(n-1)),
     speed: 160 + 9*(n-1),
@@ -80,8 +81,8 @@ function levelCfg(n){
     skyP:  n >= 3 ? Math.min(0.22, 0.02 + 0.05*n) : 0,
     mult:  Math.min(0.26, 0.07 + 0.03*n),
     planeP: n<=1 ? 0.32 : Math.min(0.66, 0.20 + 0.12*n),
-    towerTop: clamp(towerTop, ceilT, groundY - 150),
-    skyTop:   clamp(skyTop,   ceilS, groundY - 230),
+    towerTop: clamp(towerTop, ceilT, groundY - 150*wScale),
+    skyTop:   clamp(skyTop,   ceilS, groundY - 230*wScale),
     ceilTree,
     name: LEVEL_NAMES[(n-1) % LEVEL_NAMES.length] + (n > LEVEL_NAMES.length ? ' — VOL. ' + Math.ceil(n / LEVEL_NAMES.length) : ''),
   };
@@ -186,8 +187,8 @@ let particles = [], floats = [], snow = [];
 let deliveredVis = [];
 
 function newHouse(x, rng){
-  const w = 110 + rng()*70, h0 = 92 + rng()*62, rf0 = 46 + rng()*30;
-  const f = clamp((groundY - 162) / (h0 + rf0), 0.45, 1);
+  const w = (110 + rng()*70) * wScale, h0 = (92 + rng()*62) * wScale, rf0 = (46 + rng()*30) * wScale;
+  const f = clamp((groundY - 162 * wScale) / (h0 + rf0), 0.45, 1);
   const h = h0 * f, roofH = rf0 * f;
   const style = Math.floor(rng()*WALL_COLS.length);
   return {
@@ -225,17 +226,17 @@ function decorateHome(h){                                       // the promised 
 }
 function newObstacle(type, x, cfg, rng){
   if (type === 'tree'){
-    const top = Math.max(230, groundY - (280 + rng()*160)), w = 92 + rng()*48;
+    const top = Math.max(70 + 160*wScale, groundY - (280 + rng()*160) * wScale), w = (92 + rng()*48) * wScale;
     return { kind:'obstacle', type:'tree', x, w, topY: top, h: groundY - top,
              hitX1: x - w*0.22, hitX2: x + w*0.22, hitTop: top + 22, seed: rng() };
   }
   if (type === 'tower'){
     const topY = cfg.towerTop + rng()*40;
-    return { kind:'obstacle', type:'tower', x, w: 34, topY, h: groundY - topY,
+    return { kind:'obstacle', type:'tower', x, w: 34 * wScale, topY, h: groundY - topY,
              hitX1: x - 7, hitX2: x + 7, hitTop: topY, seed: rng() };
   }
   // skyscraper
-  const w = 90 + rng()*46, topY = cfg.skyTop + rng()*60;
+  const w = (90 + rng()*46) * wScale, topY = cfg.skyTop + rng()*60 * wScale;
   return { kind:'obstacle', type:'sky', x: x - w/2, w, topY, h: groundY - topY,
            hitX1: x - w/2 + 5, hitX2: x + w/2 - 5, hitTop: topY, seed: rng() };
 }
@@ -249,8 +250,8 @@ function chimneyX(h){ return h.x + h.chOff * h.w; }
 function chimneyTopY(h){ return roofYAt(h, chimneyX(h)) - 22; }
 function zonePos(h, zone){
   if (zone === 'chimney') return { x: chimneyX(h), y: chimneyTopY(h) };
-  if (zone === 'door')    return { x: h.x + h.w + 72, y: groundY };
-  return { x: h.x - 48, y: groundY };
+  if (zone === 'door')    return { x: h.x + h.w + 72 * wScale, y: groundY };
+  return { x: h.x - 48 * wScale, y: groundY };
 }
 const OB_LABEL = { tree:'A PINE TREE', tower:'A CELL TOWER', sky:'A SKYSCRAPER' };
 const OB_CRASH = { tree:'LOST IN A PINE', tower:'SNAPPED THE ANTENNA', sky:'CRASHED ON A SKYSCRAPER' };
@@ -359,7 +360,7 @@ function tutStage(n, note){
 }
 function tutAirSpawn(){
   const k = G.rng() < 0.5 ? 'heli' : 'jet', A = AIRC[k];
-  const by = Math.max(100, Math.min(270, G.sleigh.y + (G.rng()*2 - 1) * 14));
+  const by = Math.max(100*wScale, Math.min(270*wScale, G.sleigh.y + (G.rng()*2 - 1) * 14));
   G.planes.push({ x: G.sleigh.x + 1500, by, y: by, dir: -1, kind: k,
     spd: Math.max(170, G.cfg.speed * A.spdF * 0.9), ph: G.rng()*7 });
 }
@@ -430,15 +431,18 @@ function drawTutBanner(){
   if (T.stage === TUT.GND) sub += ' \u00B7 ' + Math.max(0, Math.round((T.endX - G.sleigh.x)/50)*50) + 'px to go';
   if (T.stage === TUT.WANT && T.missT !== undefined) sub = 'WATCH the WANTED pill (right) cool off \u2014 the cruiser gives up';
   const coarse = window.matchMedia && window.matchMedia('(pointer:coarse)').matches;
-  const bw = Math.min(W - 20, 620), bh = 64, bx = (W - bw)/2, by = H - bh - (coarse ? 176 : 16);
+  if (T.stage === TUT.SPD && T.slowed) sub += ' \u00B7 nice \u2014 hold it and drop twice';
+  const bw = Math.min(W - 20, 640);
+  ctx.font = '12.5px system-ui';
+  const bodyLines = wrapText(sub, bw - 26);
+  const bh = 42 + bodyLines.length * 16, bx = (W - bw)/2, by = H - bh - (coarse ? 176 : 16);
   ctx.fillStyle = 'rgba(8,10,24,0.86)';
   ctx.strokeStyle = '#ffd23d'; ctx.lineWidth = 1.5;
   ctx.beginPath(); ctx.rect(bx, by, bw, bh); ctx.fill(); ctx.stroke();
   ctx.fillStyle = '#ffd23d';
-  if (T.stage === TUT.SPD && T.slowed) sub += ' \u00B7 nice \u2014 hold it and drop twice';
-  fitText('TRAINING ' + (T.stage+1) + '/' + TUT_MSG.length + ' \u2014 ' + m[0], W/2, by + 24, (p)=>'bold '+p+'px system-ui', 15, bw, 10);
-  ctx.fillStyle = '#cdd8ef';
-  fitText(sub, W/2, by + 46, (p)=>p+'px system-ui', 13, bw, 8.5);
+  fitText('TRAINING ' + (T.stage+1) + '/' + TUT_MSG.length + ' \u2014 ' + m[0], W/2, by + 23, (p)=>'bold '+p+'px system-ui', 15, bw, 10);
+  ctx.fillStyle = '#cdd8ef'; ctx.font = '12.5px system-ui';
+  bodyLines.forEach((L, li) => ctx.fillText(L, W/2, by + 41 + li*16));
   ctx.restore();
 }
 
@@ -468,7 +472,7 @@ function genStructures(until){
       const A = AIRC[kind];
       // air traffic spawns AT the sleigh's own altitude (±16px), clamped to the
       // clear lane so it never tunnels through towers — you MUST adjust to pass
-      const by = Math.max(100, Math.min(270, G.sleigh.y + (G.rng()*2 - 1) * 16));
+      const by = Math.max(100*wScale, Math.min(270*wScale, G.sleigh.y + (G.rng()*2 - 1) * 16));
       G.planes.push({ x: same ? G.sleigh.x - 900 : Math.max(nx + 800, G.sleigh.x + 1500),
         by, y: by, dir: same ? 1 : -1, kind, spd: G.cfg.speed * (same ? A.spdB : A.spdF), ph: G.rng()*7 });
     }
@@ -540,6 +544,17 @@ function arcBlocked(x0, gy, vx, vy0, wv, g, t, segs){
     }
   }
   return false;
+}
+function wrapText(txt, maxW){                                 // greedy word-wrap under the current font
+  const words = txt.split(' '), out = [];
+  let cur = '';
+  for (const wd of words){
+    const t = cur ? cur + ' ' + wd : wd;
+    if (ctx.measureText(t).width > maxW && cur){ out.push(cur); cur = wd; }
+    else cur = t;
+  }
+  if (cur) out.push(cur);
+  return out;
 }
 function fitText(txt, cx, y, fontFmt, px0, maxW, pxMin){   // fontFmt(px) -> font string; shrinks until the line fits
   let px = px0;
@@ -931,7 +946,7 @@ function step(dt){
       if (p.evade > 0) p.evade -= dt;
       p.patrol = (p.patrol !== undefined ? p.patrol : G.rng()*6) + dt * (p.lane === 1 ? 0.65 : 0.9);
       const tx = G.sleigh.x + (p.evade > 0 ? 820 : 375 + Math.cos(p.patrol) * 185);
-      const ty = Math.max(112, G.sleigh.y - (p.lane === 1 ? 34 : 6) + (p.evade > 0 ? -40 : Math.sin(p.patrol*1.7 + p.ph) * 44));
+      const ty = Math.max(112*wScale, G.sleigh.y - (p.lane === 1 ? 34 : 6) + (p.evade > 0 ? -40 : Math.sin(p.patrol*1.7 + p.ph) * 44));
       p.x += clamp(tx - p.x, -250*dt, 250*dt);
       p.y += clamp(ty - p.y, -120*dt, 120*dt);
       p.bob = Math.sin(G.t2*2.6 + p.ph) * 5;
@@ -998,9 +1013,10 @@ function step(dt){
   G.sleigh.tilt = lerp(G.sleigh.tilt, clamp(G.sleigh.vy / 620, -0.35, 0.35), 8*dt);
 
   // sleigh vs structures — crashing into buildings ends the round
-  for (const xp of [G.sleigh.x - 16, G.sleigh.x, G.sleigh.x + 16]){
+  const sx16 = 16 * wScale;
+  for (const xp of [G.sleigh.x - sx16, G.sleigh.x, G.sleigh.x + sx16]){
     const surf = structSurfaceAt(xp);
-    if (G.sleigh.y + CONFIG.sleighHitR >= surf){
+    if (G.sleigh.y + CONFIG.sleighHitR * wScale >= surf){
       // identify what we hit for the message
       let cause = 'A BUILDING';
       let best = Infinity;
@@ -1019,7 +1035,8 @@ function step(dt){
   // sleigh vs air traffic
   for (const p of G.planes){
     const A = AIRC[p.kind] || AIRC.jet;
-    if (Math.abs(G.sleigh.x - p.x) < A.cdx && Math.abs(G.sleigh.y - p.y) < A.cdy){
+    const hs = 0.75 + 0.25 * wScale;   // aircraft stay full-size; trim the combined box as the sleigh shrinks
+    if (Math.abs(G.sleigh.x - p.x) < A.cdx * hs && Math.abs(G.sleigh.y - p.y) < A.cdy * hs){
       beginDoom(p.dir > 0 ? A.tag[0] : A.tag[1]);
       return;
     }
@@ -1323,7 +1340,7 @@ function drawHouse(h){
   }
   // mailbox at the roadside (drop zone for door-type gifts)
   {
-    const mbx = x + w + 72;
+    const mbx = x + w + 72 * wScale;
     ctx.fillStyle = '#5d4630'; ctx.fillRect(mbx-2, groundY-34, 4, 34);
     ctx.fillStyle = '#2b62c9';
     ctx.beginPath(); ctx.moveTo(mbx-12, groundY-34); ctx.lineTo(mbx-12, groundY-52);
@@ -1722,7 +1739,7 @@ function drawTeam(bob){
   for (let i = DEER_SLOTS.length-1; i >= 0; i--){
     const s = DEER_SLOTS[i];
     const dy = bob ? Math.sin(G.t2*1.7 + i*0.9)*8 : 0;
-    drawDeer(G.sleigh.x + s[0], G.sleigh.y + s[1] + dy, 0.62, false, i === 0);
+    drawDeer(G.sleigh.x + s[0]*wScale, G.sleigh.y + s[1]*wScale + dy, 0.62*wScale, false, i === 0);
   }
 }
 function drawFleeingDeer(){ if (G.deer) for (const d of G.deer) drawDeer(d.x, d.y, 0.52, true, d.n); }
@@ -1735,7 +1752,7 @@ function drawSleigh(){
   ctx.save();
   ctx.translate(G.sleigh.x, G.sleigh.y);
   ctx.rotate(G.sleigh.tilt + (G.phase==='doomed' ? G.doomedT*1.4 : 0));
-  ctx.scale(0.8, 0.8);
+  ctx.scale(0.8 * wScale, 0.8 * wScale);
   ctx.strokeStyle = '#ffd23d'; ctx.lineWidth = 3.5;
   ctx.beginPath(); ctx.moveTo(-34,18); ctx.quadraticCurveTo(-40,10,-30,10); ctx.moveTo(-34,18); ctx.lineTo(26,18); ctx.quadraticCurveTo(34,18,34,10); ctx.stroke();
   ctx.fillStyle = '#b8281f';
@@ -1813,7 +1830,7 @@ function drawFalling(){
 
 // ---------- Slayer-style logo ----------
 const GLYPHS = {
-  S: { w:50, polys:[[[46,4],[10,26],[36,42],[6,64],[30,78],[2,96]]], spikes:[[2,96]], ticks:[[46,0,46,10]] },
+  S: { w:50, polys:[[[46.0,13.0],[45.5,12.5],[45.5,12.0],[45.0,11.5],[44.5,10.5],[44.0,10.0],[43.5,9.0],[43.0,8.0],[42.5,7.5],[42.0,6.5],[41.0,6.0],[40.0,5.5],[39.0,5.0],[38.0,4.5],[36.5,4.5],[35.0,4.5],[33.0,4.0],[31.5,4.0],[29.5,4.0],[28.0,4.0],[26.0,4.0],[24.5,4.5],[23.0,4.5],[21.5,4.5],[20.0,5.0],[19.0,5.5],[17.5,5.5],[16.5,6.0],[15.5,6.5],[14.5,7.0],[14.0,8.0],[13.0,8.5],[12.5,9.0],[11.5,10.0],[11.0,10.5],[10.5,11.5],[10.0,12.0],[9.5,13.0],[9.5,13.5],[9.0,14.5],[9.0,15.5],[9.0,16.5],[9.0,17.5],[9.0,18.5],[9.0,19.5],[9.5,20.5],[9.5,21.5],[10.0,22.0],[10.0,23.0],[10.5,23.5],[10.5,24.5],[11.0,25.0],[11.5,25.5],[12.0,26.0],[12.5,26.5],[13.0,27.0],[13.5,27.5],[14.0,28.0],[14.5,28.0],[15.5,28.5],[16.0,29.0],[16.5,29.5],[17.5,29.5],[18.5,30.0],[19.0,30.0],[20.0,30.5],[21.0,30.5],[22.0,31.0],[22.5,31.0],[23.5,31.0],[24.5,31.5],[25.0,31.5],[26.0,32.0],[26.5,32.5],[27.5,32.5],[28.0,33.0],[29.0,33.0],[29.5,33.5],[30.0,34.0],[31.0,34.0],[31.5,34.5],[32.0,35.0],[32.5,35.0],[33.5,35.5],[34.0,36.0],[34.5,36.5],[35.5,37.0],[36.0,37.5],[36.5,38.0],[37.0,38.5],[38.0,39.0],[38.5,40.0],[39.0,40.5],[39.5,41.0],[40.0,41.5],[40.5,42.5],[41.0,43.0],[41.5,43.5],[42.0,44.5],[42.0,45.0],[42.5,46.0],[42.5,46.5],[43.0,47.5],[43.0,48.0],[43.5,49.0],[43.5,49.5],[44.0,50.5],[44.0,51.0],[44.0,52.0],[44.0,53.0],[44.0,53.5],[44.0,54.5],[44.0,55.0],[44.0,56.0],[44.0,56.5],[44.0,57.5],[44.0,58.0],[43.5,59.0],[43.5,59.5],[43.5,60.5],[43.0,61.0],[42.5,61.5],[42.5,62.5],[42.0,63.0],[41.5,64.0],[41.0,64.5],[40.5,65.0],[40.0,66.0],[39.5,66.5],[39.0,67.0],[38.5,68.0],[37.5,68.5],[37.0,69.0],[36.5,69.5],[35.5,70.0],[35.0,70.5],[34.0,71.0],[33.0,71.5],[32.0,72.0],[31.5,72.0],[30.5,72.5],[29.5,73.0],[28.5,73.5],[28.0,73.5],[27.0,74.0],[26.0,74.5],[25.5,74.5],[24.5,75.0],[23.5,75.5],[22.5,75.5],[22.0,76.0],[21.0,76.0],[20.0,76.5],[19.5,77.0],[18.5,77.0],[17.5,77.5],[17.0,78.0],[16.5,78.5],[15.5,79.0],[15.0,79.5],[14.0,80.0],[13.5,80.5],[13.0,81.0],[12.5,81.5],[12.0,82.0],[11.5,82.5],[11.0,83.0],[10.5,83.5],[10.0,84.0],[9.5,84.5],[9.5,85.0],[9.0,85.5],[9.0,86.5],[9.0,87.0],[8.5,87.5],[8.5,88.0],[8.5,89.0],[8.5,89.5],[8.5,90.0],[9.0,90.5],[9.0,91.0],[9.5,91.5],[9.5,92.0],[10.0,92.5],[10.5,93.0],[11.5,93.5],[12.0,94.0],[12.5,94.5],[13.0,95.0],[14.0,95.0],[14.5,95.5],[14.5,96.0],[15,96]]], spikes:[], ticks:[[46,7,46,19]] },
   L: { w:42, polys:[[[12,8],[12,80],[42,80]]], spikes:[[12,80],[42,80]], ticks:[] },
   E: { w:42, polys:[[[42,8],[10,8],[10,80],[42,80]],[[10,44],[34,44]]], spikes:[[10,80],[42,80]], ticks:[] },
   I: { w:16, polys:[[[8,8],[8,80]],[[1,12],[15,12]],[[1,76],[15,76]]], spikes:[[8,80]], desc:[8,80,12], ticks:[] },
@@ -1828,6 +1845,7 @@ function drawSlayerLogo(cx, cy, s, tagline){
   ctx.save();
   ctx.translate(cx - total*s/2, cy);
   ctx.scale(s, s);
+  ctx.transform(1, 0, -0.13, 1, 0.13*56, 0);   // slight forward italic lean
   ctx.lineJoin = 'miter'; ctx.lineCap = 'butt';
   const RED = '#c9102e', SHDW = 'rgba(0,0,0,0.85)';
   // speed rules through the wordmark (with their own drop shadow)
@@ -1867,7 +1885,7 @@ function drawSlayerLogo(cx, cy, s, tagline){
   if (tagline){
     ctx.fillStyle = '#c7d2e8'; ctx.font = `${Math.round(13*s+4)}px system-ui`;
     ctx.textAlign = 'center'; ctx.letterSpacing = '6px';
-    ctx.fillText('★  REIGN IN SLEIGH  ★', cx, cy + 108*s + 26);
+    ctx.fillText('★  REIGN IN SNOW  ★', cx, cy + 108*s + 26);
     ctx.letterSpacing = '0px';
   }
 }
@@ -1982,25 +2000,48 @@ function drawHUD(){
     ctx.globalAlpha = 1;
   }
 }
-function tutBtnRect(W, H){
+const BACKSTORY = "You're Santa and you're delivering the goods tonight! Drop the gifts accurately to keep up the Christmas Spirit. Otherwise, you'll anger the locals, and eventually get the police involved! Keep your eyes open for air traffic, too, since the FAA doesn't have a copy of your flight plan.";
+function menuBlock(W, H){
+  // one layout for both drawMenu and tutBtnRect so text and pill can never diverge
   const k0 = clamp(W/700, 0.62, 1.25);
-  const nonCompactFits = (H*0.815 - 18) >= (H*0.30 + 108*k0 + 66 + 7*22 + 14);
-  const compact = H < 560 || !nonCompactFits;
-  if (!compact) { const w = Math.min(560, W - 20); return { x: W/2 - w/2, y: H*0.815 - 18, w: w, h: 30 }; }
-  const k = k0 * 0.72, logoY = H*0.21;
-  const w = Math.min(560, W - 20);
-  return { x: W/2 - w/2, y: logoY + 108*k + 56 + 3*17 + 16, w: w, h: 28 };
+  ctx.font = 'bold 13px system-ui';
+  const back = wrapText(BACKSTORY, Math.min(W - 60, 880));
+  const wideBottom = H*0.30 + 108*k0 + 80 + back.length*19 + 12 + 8*22;
+  const compact = H < 560 || W < 760 || (H*0.815 - 18) < wideBottom;
+  let b;
+  if (compact){
+    ctx.font = 'bold 10.5px system-ui';
+    const backC = wrapText(BACKSTORY, Math.min(W - 36, 940));
+    const k = k0 * 0.72, logoY = H*0.21;
+    const tagY = logoY + 108*k + 56, backY = tagY + 22;
+    const tStart = backY + backC.length*15 + 8;
+    b = { compact:true, k, logoY, tagY, back:backC, backY, backStep:15, backFont:10.5,
+          tStart, tipsN:3, step:17, pillH:26, pillW: Math.min(560, W - 20), pillY: tStart + 3*17 + 12 };
+  } else {
+    const k = k0, logoY = H*0.30;
+    const tagY = logoY + 108*k + 56, backY = logoY + 108*k + 80;
+    b = { compact:false, k, logoY, tagY, back, backY, backStep:19, backFont:13,
+          tStart: backY + back.length*19 + 12, tipsN:8, step:22, pillH:30, pillW: Math.min(560, W - 20), pillY: H*0.815 - 18 };
+  }
+  // never let the CTA fall off the bottom edge
+  b.pillY = Math.min(b.pillY, H - 12 - (b.compact ? 24 : 30) - b.pillH);
+  return b;
+}
+function tutBtnRect(W, H){
+  const b = menuBlock(W, H);
+  return { x: W/2 - b.pillW/2, y: b.pillY, w: b.pillW, h: b.pillH };
 }
 function drawMenu(){
   ctx.fillStyle = 'rgba(4,6,18,0.72)'; ctx.fillRect(0,0,W,H);
-  const R0 = tutBtnRect(W, H);
-  const compact = R0.h === 28;
-  const k = clamp(W/700, 0.62, 1.25) * (compact ? 0.72 : 1);
-  const logoY = compact ? H*0.21 : H*0.30;
-  drawSlayerLogo(W/2, logoY, k, true);
+  const B = menuBlock(W, H);
+  const compact = B.compact;
+  drawSlayerLogo(W/2, B.logoY, B.k, true);
   ctx.textAlign = 'center';
-  ctx.fillStyle = '#e8eefc'; ctx.font = 'bold ' + (compact ? 13 : 16) + 'px system-ui';
-  ctx.fillText('FLY THE BAG \u00B7 DROP THE GIFTS \u00B7 MIND THE CONE', W/2, logoY + 108*k + 34);
+  ctx.fillStyle = '#e8eefc';
+  fitText('FLY THE SLEIGH \u00B7 DELIVER THE PRESENTS \u00B7 AVOID OTHER AIR TRAFFIC', W/2, B.tagY, (p)=>'bold '+p+'px system-ui', compact ? 13 : 16, W - 24, 9);
+  // the backstory first — cream italics ahead of the controls
+  ctx.fillStyle = '#ffd9a0';
+  B.back.forEach((L,i)=>fitText(L, W/2, B.backY + i*B.backStep, (p)=>'italic '+p+'px system-ui', B.backFont, W - 44, 8));
   const allLines = [
     '\u25B2/\u25BC or W/S \u2014 altitude \u00B7 \u25C0/\u25B6 or A/D \u2014 half / double speed',
     'SPACE \u2014 release gift \u00B7 each level = one bag of gifts',
@@ -2011,21 +2052,20 @@ function drawMenu(){
     'Decorate the \u2B50 bonus home with 3 gifts in the cones for a Raising Spirits bonus',
     'Finish the bag with spirit above 60% to clear the level',
   ];
-  const lines = compact ? allLines.slice(0, 3) : allLines;
-  const tStart = logoY + 108*k + (compact ? 56 : 66);
-  const step = compact ? 17 : 22;
+  const lines = compact ? allLines.slice(0, B.tipsN) : allLines;
+  const step = B.step;
   ctx.fillStyle = '#aebadf';
-  lines.forEach((L,i)=>fitText(L, W/2, tStart + i*step, (p)=>p+'px system-ui', compact ? 11.5 : 13, W - 24, 8));
-  window.TUTBTN = R0;
+  lines.forEach((L,i)=>fitText(L, W/2, B.tStart + i*step, (p)=>p+'px system-ui', compact ? 11.5 : 13, W - 24, 8));
+  window.TUTBTN = tutBtnRect(W, H);
   ctx.fillStyle = 'rgba(10,26,38,0.9)';
   ctx.strokeStyle = Math.sin(G.t2*4) > -0.3 ? '#7ad7ff' : '#3d5a75';
   ctx.lineWidth = 1.5;
   ctx.beginPath(); ctx.rect(window.TUTBTN.x, window.TUTBTN.y, window.TUTBTN.w, window.TUTBTN.h); ctx.fill(); ctx.stroke();
   ctx.fillStyle = '#7ad7ff';
-  fitText('T OR TAP HERE \u2014 TRAINING SCHOOL (NEW PILOTS)', W/2, window.TUTBTN.y + (compact ? 19 : 20), (p)=>'bold '+p+'px system-ui', compact ? 13 : 15, window.TUTBTN.w, 9);
+  fitText('T OR TAP HERE \u2014 TRAINING SCHOOL (NEW PILOTS)', W/2, window.TUTBTN.y + (compact ? 18 : 20), (p)=>'bold '+p+'px system-ui', compact ? 13 : 15, window.TUTBTN.w, 9);
   ctx.fillStyle = Math.sin(G.t2*5) > 0 ? '#ffd23d' : '#fff';
   ctx.font = 'bold ' + (compact ? 17 : 20) + 'px system-ui';
-  ctx.fillText('SPACE OR TAP TO FLY', W/2, window.TUTBTN.y + window.TUTBTN.h + (compact ? 26 : 30));
+  ctx.fillText('SPACE OR TAP TO FLY', W/2, window.TUTBTN.y + window.TUTBTN.h + (compact ? 24 : 30));
 }
 function drawOver(){
   ctx.fillStyle = 'rgba(8,4,6,0.78)'; ctx.fillRect(0,0,W,H);

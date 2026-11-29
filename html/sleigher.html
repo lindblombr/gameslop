@@ -24,6 +24,18 @@
     align-items:center;justify-content:center;flex-direction:column;padding:0}
   #tcdrop span{font-size:10px;letter-spacing:2px;font-weight:700;margin-top:3px}
   #tcdrop:active{transform:scale(.94)}
+  #instchip{position:fixed;left:12px;top:10px;z-index:8;display:none;border:1.5px solid #7dd3fc88;border-radius:8px;
+    background:#0b1230d9;color:#9be1ff;font:700 12px system-ui;padding:7px 11px;letter-spacing:.5px;cursor:pointer}
+  #inst{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:9;display:none;width:min(420px,88vw);
+    background:#0b1230f2;border:2px solid #7dd3fc77;border-radius:14px;padding:18px 20px 16px;color:#e8ecf8;
+    font:15px/1.5 system-ui;text-align:left;box-shadow:0 10px 40px #000c}
+  #inst h3{margin:0 0 8px;font-size:17px;color:#ffd23d;letter-spacing:.5px}
+  #inst ol{margin:6px 0 10px;padding-left:22px}
+  #inst .sub{color:#9fb0d8;font-size:12.5px;margin:2px 0 12px}
+  #inst .btns{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}
+  #inst button{border-radius:9px;padding:9px 14px;font:700 13px system-ui;cursor:pointer;border:1.5px solid transparent}
+  #inst .go{background:#ffd23d;color:#20150a}
+  #inst .no{background:transparent;border:1.5px solid #ffffff33;color:#8fa0c8}
   @media (pointer:coarse){#tcpad{display:block}#tcdrop{display:flex}}
 </style>
 </head>
@@ -31,6 +43,8 @@
 <canvas id="c"></canvas>
 <div id="tcpad"><div id="tknob"></div></div>
 <button id="tcdrop">🎁<span>DROP</span></button>
+<button id="instchip">⬇ INSTALL APP</button>
+<div id="inst"></div>
 <script>
 "use strict";
 (() => {
@@ -2210,6 +2224,7 @@ window.addEventListener('keydown', e => {
   if (e.code === 'KeyP' && (G.phase==='play')) G.paused = !G.paused;
   if (e.code === 'KeyM'){ SND.muted = !SND.muted; if (SND.musGain) SND.musGain.gain.value = SND.muted ? 0 : 0.16; }
   if (e.code === 'KeyF') toggleFullscreen();
+  if (window.instRefresh) window.instRefresh(false);
 });
 window.addEventListener('keyup', e => {
   if (['ArrowUp','KeyW'].includes(e.code)) keys.up = false;
@@ -2246,7 +2261,7 @@ window.addEventListener('keyup', e => {
   if (drop) drop.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); spaceAction(); });
   // ---- screen taps: start / pause / next level (outside the controls) ----
   window.addEventListener('pointerdown', e => {
-    if (e.target && e.target.closest && e.target.closest('#tcpad,#tcdrop')) return;
+    if (e.target && e.target.closest && e.target.closest('#tcpad,#tcdrop,#inst,#instchip')) return;
     if (!G) return;
     if (G.phase === 'menu'){
       const fr = fsRect();
@@ -2257,9 +2272,74 @@ window.addEventListener('keyup', e => {
     }
     else if (G.phase === 'play'){ if (G.tut && G.tut.stage === TUT.DONE) tutFinishToCampaign(); else G.paused = !G.paused; }
     else if (G.phase === 'levelclear' || G.phase === 'levelfail' || G.phase === 'over') enterAction();
+    if (window.instRefresh) window.instRefresh(false);
   });
   window.addEventListener('contextmenu', e => e.preventDefault());
 })();
+
+// ---------- Add-to-Home-Screen (iOS: bookmark-app instructions · Android: native prompt) ----------
+const instEl = document.getElementById('inst'), instChip = document.getElementById('instchip');
+const INST_DISK = 'sleig_inst_dismiss', INST_SEEN = 'sleig_inst_seen';
+let instBip = null, instLastPhase = '';
+function instStandalone(){ try {
+  return matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches || navigator.standalone === true;
+} catch(e){ return false; } }
+function instIsIOS(){ return /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); }
+function instIsDroid(){ return /Android/i.test(navigator.userAgent) && /Chrome/i.test(navigator.userAgent); }
+function instDismissed(){ try { return !!localStorage.getItem(INST_DISK); } catch(e){ return false; } }
+function instDismiss(){ try { localStorage.setItem(INST_DISK, '1'); } catch(e){} instHide(); }
+function instHide(){ instEl.style.display = 'none'; instChip.style.display = 'none'; }
+function instPhase(){ return (window.SLEIGH && SLEIGH.g) ? SLEIGH.g().phase : 'menu'; }
+function instBodyHTML(){
+  if (instIsIOS()) return '<h3>🎅 PLAY FULL-SCREEN (iPhone / iPad)</h3>Safari has no one-tap install, but saving the bookmark app takes 5 seconds:<ol>' +
+    '<li>Tap the <b>Share</b> button <b>&#8599;&#65039;</b> — the square with the up arrow — in Safari\'s toolbar</li>' +
+    '<li>Scroll down and choose <b>&ldquo;Add to Home Screen&rdquo;</b></li>' +
+    '<li>Tap <b>Add</b>, then open <b>SLEIGHER</b> from its new icon</li></ol>' +
+    '<div class="sub">Launched from the icon, SLEIGHER fills the entire screen — no address bar, no toolbars — a real app experience.</div>';
+  return '<h3>🎅 INSTALL SLEIGHER</h3>Installed, the game runs full-screen with no browser bars.<div class="sub">No install button showing? Chrome\'s menu <b>&#8942;</b> &rarr; <b>&ldquo;Install app&rdquo;</b> (or &ldquo;Add to Home screen&rdquo;) does the same thing.</div>';
+}
+function instShowCard(){
+  instEl.innerHTML = instBodyHTML() + '<div class="btns">' +
+    (instIsDroid() && instBip ? '<button class="go" id="instGo">⬇ INSTALL APP</button>' : '<button class="go" id="instGo">GOT IT — FLY NOW</button>') +
+    '<button class="no" id="instNo">NEVER ASK AGAIN</button></div>';
+  instEl.style.display = 'block';
+  document.getElementById('instGo').addEventListener('click', () => {
+    if (instBip && instBip.prompt){
+      instBip.prompt();
+      if (instBip.userChoice) instBip.userChoice.then(r => { if (r && r.outcome === 'accepted') { instDismiss(); return; } instBip = null; instHide(); instRefresh(false); });
+      else { instHide(); instRefresh(false); }
+    } else { instHide(); instRefresh(false); }
+  });
+  document.getElementById('instNo').addEventListener('click', instDismiss);
+}
+window.instRefresh = null;   // self-export below
+function instRefresh(open){
+  const menuish = instPhase() === 'menu' || instPhase() === 'over';
+  const show = !instStandalone() && !instDismissed() && menuish && (instIsIOS() || (instIsDroid() && instBip));
+  instChip.textContent = instIsIOS() ? '📲 FULLSCREEN SETUP' : '⬇ INSTALL APP';
+  instChip.style.display = show ? 'block' : 'none';
+  if (!show) instEl.style.display = 'none';
+  else if (open) instShowCard();
+}
+function instTick(){
+  const ph = instPhase();
+  if (ph !== instLastPhase){ instLastPhase = ph; instRefresh(false); }
+}
+window.addEventListener('beforeinstallprompt', e => {
+  e.preventDefault(); instBip = e; instRefresh(false);
+  try { if (!localStorage.getItem(INST_SEEN) && !instDismissed()){ localStorage.setItem(INST_SEEN, '1'); instRefresh(true); } }
+  catch(err){ /* private mode: keep chip-only */ }
+});
+window.addEventListener('appinstalled', () => { instBip = null; instDismiss(); });
+instChip.addEventListener('click', () => instRefresh(true));
+window.instRefresh = instRefresh;
+// iOS has no install event to hook — show the bookmark-app recipe once, then offer the chip
+try {
+  if (instIsIOS() && !instStandalone() && !instDismissed() && !localStorage.getItem(INST_SEEN)){
+    localStorage.setItem(INST_SEEN, '1'); instShowCard();
+  }
+} catch(e){}
+instRefresh(false);
 
 // ---------- Fullscreen (Android/desktop API; iOS: Add to Home Screen) ----------
 const fsProbe = document.createElement('div');
@@ -2289,6 +2369,7 @@ let last = performance.now();
 function frame(now){
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   if (fsToast){ fsToast.t -= dt; if (fsToast.t <= 0) fsToast = null; }
+  instTick();
   if (window.innerWidth !== W || window.innerHeight !== H) resize();   // self-heal mobile viewport/rotation changes
   if (G){
     if (G.phase === 'menu'){ G.camX += 70*dt; G.sleigh.x = G.camX + 260; G.sleigh.y = H*0.3 + Math.sin(G.t2*0.9)*30; ensureStructures(); }

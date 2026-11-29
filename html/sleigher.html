@@ -688,7 +688,7 @@ function step(dt){
       if (p.retire){ p.x += 260*dt; p.y += (G.sleigh.y - p.y)*0.4*dt; continue; }
       if (p.evade > 0) p.evade -= dt;
       p.patrol = (p.patrol !== undefined ? p.patrol : G.rng()*6) + dt * (p.lane === 1 ? 0.65 : 0.9);
-      const tx = G.sleigh.x + (p.evade > 0 ? 820 : 300 + Math.cos(p.patrol) * 255);
+      const tx = G.sleigh.x + (p.evade > 0 ? 820 : 375 + Math.cos(p.patrol) * 185);
       const ty = G.sleigh.y - (p.lane === 1 ? 34 : 6) + (p.evade > 0 ? -40 : Math.sin(p.patrol*1.7 + p.ph) * 44);
       p.x += clamp(tx - p.x, -250*dt, 250*dt);
       p.y += clamp(ty - p.y, -120*dt, 120*dt);
@@ -973,23 +973,33 @@ function drawHouse(h){
   }
   if (h.dmg){
     const sev = h.dmg;                                                  // impact damage from missed gifts
-    ctx.fillStyle = '#1a1620';
+    ctx.fillStyle = '#10162b';                                          // blown-out roof chunk (sky through)
     ctx.beginPath(); ctx.moveTo(x + w*0.10, top - 1);
-    ctx.lineTo(x + w*(0.14 + 0.14*sev/3), top - h.roofH*0.42);
-    ctx.lineTo(x + w*0.36, top - 1); ctx.closePath(); ctx.fill();       // blown-out roof chunk
-    ctx.fillStyle = 'rgba(22,15,10,' + (0.20 + 0.16*sev) + ')';
-    ctx.fillRect(x + 4, top + 5, 10 + w*0.45*sev/3, ht*0.55);           // scorch up the wall
-    if (sev >= 2){ ctx.fillStyle = '#1a1620'; ctx.fillRect(cx0-11, cy0-26, 13, 5); }  // half the chimney cap gone
+    ctx.lineTo(x + w*0.16, top - h.roofH*0.30);
+    ctx.lineTo(x + w*0.24, top - h.roofH*0.46*sev/3);
+    ctx.lineTo(x + w*0.30, top - h.roofH*0.22);
+    ctx.lineTo(x + w*0.36, top - 1); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#6b6459'; ctx.lineWidth = 1.2;                   // charred edge
+    ctx.beginPath(); ctx.moveTo(x + w*0.10, top - 1);
+    ctx.lineTo(x + w*0.16, top - h.roofH*0.30);
+    ctx.lineTo(x + w*0.24, top - h.roofH*0.46*sev/3);
+    ctx.lineTo(x + w*0.30, top - h.roofH*0.22);
+    ctx.lineTo(x + w*0.36, top - 1); ctx.stroke();
+    ctx.fillStyle = 'rgba(18,13,9,' + (0.42 + 0.16*sev) + ')';          // soot streak down the wall
+    ctx.fillRect(x + w*0.12, top + 5, 8 + w*0.30*sev/3, ht*0.55);
+    if (sev >= 2){ ctx.fillStyle = '#10162b'; ctx.fillRect(cx0-11, cy0-26, 13, 5); }  // chimney cap gone
     for (let i=0;i<sev;i++){                                            // lazy smoke wisps
       const yy = (G.t2*20 + i*37 + ((h.dmgT||0)*13) % 90) % 90;
-      const al = 0.34 - yy/300;
+      const al = 0.5 - yy/220;
       if (al <= 0) continue;
-      ctx.fillStyle = 'rgba(150,158,175,' + al + ')';
-      ctx.beginPath(); ctx.arc(cx0 + 14 + Math.sin(G.t2*1.7 + i*2.1)*8, cy0 - 28 - yy, 4 + yy/16, 0, TAU); ctx.fill();
+      ctx.fillStyle = 'rgba(165,172,188,' + al + ')';
+      ctx.beginPath(); ctx.arc(cx0 + 14 + Math.sin(G.t2*1.7 + i*2.1)*8, cy0 - 28 - yy, 5 + yy/11, 0, TAU); ctx.fill();
     }
     if (sev >= 3 && (G.t2*2.4)%1 < 0.5){                                // ember flicker on the worst hit
       ctx.fillStyle = '#ff7a3d';
-      ctx.fillRect(x + w*0.16 + (h.w % 7), top - 4, 2.5, 2.5);
+      ctx.fillRect(x + w*0.20, top - h.roofH*0.30, 3, 3);
+      ctx.fillStyle = '#ffd23d';
+      ctx.fillRect(x + w*0.26, top - h.roofH*0.40*sev/3, 2.4, 2.4);
     }
   }
   const dw = 20, dx0 = x + w - 30;
@@ -1220,21 +1230,29 @@ function drawCopHeli(p, armed){
   ctx.save(); ctx.translate(p.x, p.y + p.bob); ctx.scale(-1, 1);
   // searchlight cone when armed
   if (armed){
-    ctx.fillStyle = 'rgba(255,240,170,0.10)';
+    ctx.fillStyle = 'rgba(255,224,140,0.22)';
     ctx.beginPath(); ctx.moveTo(8, 10); ctx.lineTo(-16, 110); ctx.lineTo(38, 110); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(255,246,205,0.16)';
+    ctx.beginPath(); ctx.moveTo(8, 10); ctx.lineTo(1, 110); ctx.lineTo(23, 110); ctx.closePath(); ctx.fill();
   }
   ctx.fillStyle = 'rgba(220,230,255,0.10)';
   for (let i=1;i<=2;i++){ ctx.beginPath(); ctx.arc(-30 - i*12, 8+i*3, 3+i, 0, TAU); ctx.fill(); }
   ctx.fillStyle = '#eef2fa'; ctx.beginPath(); ctx.ellipse(2, 0, 17, 10, 0, 0, TAU); ctx.fill();   // cabin
   ctx.fillStyle = '#12141a'; ctx.fillRect(-4, 0, 20, 8);                                          // black lower half
+  ctx.fillStyle = '#173257'; ctx.fillRect(-4, 1.5, 20, 2.5);                                      // blue duty stripe
+  ctx.fillStyle = '#b3202e'; ctx.fillRect(-4, 4.2, 20, 1.8);                                      // red pin line
   ctx.fillStyle = '#dfe6f2'; ctx.beginPath(); ctx.moveTo(-12,-3); ctx.lineTo(-46,-2); ctx.lineTo(-46,2); ctx.lineTo(-12,3); ctx.closePath(); ctx.fill(); // tail boom
   ctx.fillStyle = '#12141a'; ctx.fillRect(-46, -2, 12, 4);                                        // tail stripe
   ctx.fillStyle = '#b8281f'; ctx.beginPath(); ctx.moveTo(-40,-2); ctx.lineTo(-47,-14); ctx.lineTo(-42,-14); ctx.lineTo(-36,-2); ctx.closePath(); ctx.fill();
   ctx.fillStyle = '#33405c'; ctx.beginPath(); ctx.arc(10,-2, 6, 0, TAU); ctx.fill();              // bubble cockpit
   ctx.fillStyle = '#8fa2c8'; ctx.fillRect(-2,-14, 4, 4);                                          // mast
   const on = (G.t2*4 + p.ph) % 1 < 0.5;
-  ctx.fillStyle = on ? '#ff3b30' : '#1c3f77'; ctx.fillRect(3, 8, 5, 3);                           // nose strobes
-  ctx.fillStyle = on ? '#173257' : '#3f8cff'; ctx.fillRect(8.5, 8, 5, 3);
+  ctx.globalAlpha = 0.4;                                                                          // strobe glow halos
+  ctx.fillStyle = on ? '#ff3b30' : '#2a5fd0'; ctx.beginPath(); ctx.arc(5.5, 9, 4.5, 0, TAU); ctx.fill();
+  ctx.fillStyle = on ? '#2a5fd0' : '#3f8cff'; ctx.beginPath(); ctx.arc(11.5, 9, 4.5, 0, TAU); ctx.fill();
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = on ? '#ff3b30' : '#1c3f77'; ctx.fillRect(3, 7, 5.5, 3.5);                       // nose strobes
+  ctx.fillStyle = on ? '#173257' : '#3f8cff'; ctx.fillRect(9, 7, 5.5, 3.5);
   ctx.strokeStyle = '#7d8db0'; ctx.lineWidth = 2;
   ctx.beginPath(); ctx.moveTo(-8,10); ctx.lineTo(-8,14); ctx.moveTo(6,9); ctx.lineTo(6,14); ctx.stroke();
   ctx.beginPath(); ctx.moveTo(-14,14); ctx.lineTo(14,14); ctx.stroke();

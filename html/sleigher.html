@@ -15,9 +15,11 @@
 <body>
 <canvas id="c"></canvas>
 <div id="tbtns">
+  <button data-k="left">◀</button>
   <button data-k="down">▼</button>
   <button data-k="drop">🎁</button>
   <button data-k="up">▲</button>
+  <button data-k="right">▶</button>
 </div>
 <script>
 "use strict";
@@ -58,18 +60,19 @@ const CONFIG = {
 };
 const LEVEL_NAMES = ['REIGN IN SLEIGH','RAINING GIFTS','SOUTH OF CHRISTMAS','MANDATORY DELIVERY','SEASONS IN THE ABYSNOW','WARM ENSEMBLE','UNDISPUTED ALTITUDE','FLY BY THE SLEIGH'];
 function levelCfg(n){
-  const ceilT = 130, ceilS = 150, ceilTree = 160;   // min y of tower / skyscraper / tree tops
+  const ceilT = 235, ceilS = 250, ceilTree = 230;   // min y of tower / skyscraper / tree tops — keeps an air lane above the skyline
   const towerTop = Math.max(ceilT, groundY - (300 + 55*n));
   const skyTop   = Math.max(ceilS, groundY - (480 + 80*n));
   return {
-    bag: Math.min(14, 6 + 2*(n-1)),
-    speed: 165 + 14*(n-1),
-    windMax: Math.min(85, 30 + 9*n),
-    gapMin: Math.max(240, 305 - 12*(n-1)), gapRange: 190,
-    treeP: Math.min(0.55, 0.12 + 0.10*n),
-    towerP: n >= 2 ? Math.min(0.40, 0.06 + 0.09*n) : 0,
-    skyP:  n >= 3 ? Math.min(0.30, 0.03 + 0.07*n) : 0,
-    mult:  Math.min(0.32, 0.10 + 0.04*n),
+    bag: Math.min(30, 20 + 2*(n-1)),
+    speed: 160 + 9*(n-1),
+    windMax: Math.min(70, 22 + 6*n),
+    gapMin: Math.max(340, 400 - 8*(n-1)), gapRange: 230,
+    treeP: Math.min(0.40, 0.08 + 0.06*n),
+    towerP: n >= 2 ? Math.min(0.28, 0.04 + 0.05*n) : 0,
+    skyP:  n >= 3 ? Math.min(0.22, 0.02 + 0.05*n) : 0,
+    mult:  Math.min(0.26, 0.07 + 0.03*n),
+    planeP: n<=1 ? 0.16 : Math.min(0.40, 0.10 + 0.06*n),
     towerTop: clamp(towerTop, ceilT, groundY - 150),
     skyTop:   clamp(skyTop,   ceilS, groundY - 230),
     ceilTree,
@@ -192,7 +195,7 @@ function newHouse(x, rng){
 }
 function newObstacle(type, x, cfg, rng){
   if (type === 'tree'){
-    const top = Math.max(160, groundY - (280 + rng()*160)), w = 92 + rng()*48;
+    const top = Math.max(230, groundY - (280 + rng()*160)), w = 92 + rng()*48;
     return { kind:'obstacle', type:'tree', x, w, topY: top, h: groundY - top,
              hitX1: x - w*0.22, hitX2: x + w*0.22, hitTop: top + 22, seed: rng() };
   }
@@ -243,7 +246,7 @@ function startLevel(n, spiritVal, keepScore){
   G = {
     baseSeed: prev ? prev.baseSeed : ((Math.random()*1e9)|0),
     rng, seed: (prev ? prev.baseSeed : 0) ^ (n * 7919),
-    phase:'play', paused:false, t:0, t2: prev ? prev.t2 : 0, level:n, cfg,
+    phase:'play', paused:false, t:0, t2: prev && Number.isFinite(prev.t2) ? prev.t2 : 0, level:n, cfg,
     camX: 0,
     sleigh: { x: 0, y: H*0.32, vy: 0, tilt: 0 },
     vx: cfg.speed, wind: (rng()*2 - 1) * cfg.windMax,
@@ -256,8 +259,10 @@ function startLevel(n, spiritVal, keepScore){
     skips: (prev && prev.skips) || 0,
     streak: 0, bestStreak: (prev && prev.bestStreak) || 0,
     shake: 0, flash: 0, redFlash: 0, doomedT: 0, boomT: 0, crashCause: null,
-    deer: null, crashSite: null, bannerT: 0, winNull: null,
+    deer: null, crashSite: null, bannerT: 0, winNull: null, spdMul: 1, spdTgt: 1,
+    planes: [], lastPlaneX: 0,
   };
+  G.vx = G.cfg.speed;
   genStructures(2800);
   pickTarget();
   particles = []; floats = []; deliveredVis = [];
@@ -279,9 +284,23 @@ function genStructures(until){
     const oRoom = nx - 120 - ox;
     if (oRoom > 30){
       const roll = G.rng();
-      if (roll < G.cfg.skyP && gap > 360) G.obstacles.push(newObstacle('sky', ox + oRoom/2, G.cfg, G.rng));
+      if (roll < G.cfg.skyP && gap > 430) G.obstacles.push(newObstacle('sky', ox + oRoom/2, G.cfg, G.rng));
       else if (roll < G.cfg.skyP + G.cfg.towerP) G.obstacles.push(newObstacle('tower', ox + G.rng()*oRoom, G.cfg, G.rng));
       else if (roll < G.cfg.skyP + G.cfg.towerP + G.cfg.treeP) G.obstacles.push(newObstacle('tree', ox + G.rng()*oRoom, G.cfg, G.rng));
+    }
+    // air traffic: sparse, never within ~1500px of the sleigh at spawn, never the same plane twice in a thin strip
+    if (hx + 1200 - G.lastPlaneX > 1500 && G.rng() < G.cfg.planeP){
+      G.lastPlaneX = hx + 1200;
+      const same = G.rng() < 0.5;
+      const kroll = G.rng();
+      let kind = kroll < 0.30 ? 'heli' : kroll < 0.55 ? 'jet' : kroll < 0.80 ? 'liner' : 'jumbo';
+      if (kind === 'jumbo' && G.level < 2) kind = 'jet';   // jumbos only from level 2
+      const A = AIRC[kind];
+      // air traffic spawns AT the sleigh's own altitude (±16px), clamped to the
+      // clear lane so it never tunnels through towers — you MUST adjust to pass
+      const by = Math.max(100, Math.min(270, G.sleigh.y + (G.rng()*2 - 1) * 16));
+      G.planes.push({ x: same ? G.sleigh.x - 900 : Math.max(nx + 800, G.sleigh.x + 1500),
+        by, y: by, dir: same ? 1 : -1, kind, spd: G.cfg.speed * (same ? A.spdB : A.spdF), ph: G.rng()*7 });
     }
     hx = nx;
   }
@@ -520,10 +539,8 @@ function boom(x, y){
 function beginDoom(cause){
   if (G.phase !== 'play') return;
   G.phase = 'doomed'; G.doomedT = 0; G.crashCause = cause;
-  G.deer = [
-    {x: G.sleigh.x + 60, y: G.sleigh.y - 14, vx: 120, vy: -260},
-    {x: G.sleigh.x + 110, y: G.sleigh.y - 4,  vx: 150, vy: -300},
-  ];
+  G.deer = DEER_SLOTS.map((s,i) => ({x: G.sleigh.x + s[0], y: G.sleigh.y + s[1] - 12,
+    vx: 130 + (i%3)*24 + G.rng()*30, vy: -235 - G.rng()*95, n: i === 0}));
   SND.stopMusic();
 }
 
@@ -531,6 +548,7 @@ function beginDoom(cause){
 function step(dt){
   dt = Math.min(dt, 1/30);
   if (!G) return;
+  G.t2 = (Number.isFinite(G.t2) ? G.t2 : 0) + dt;
   for (const s of snow){
     s.y += s.v * dt; s.x += (s.sway - G.vx*0.06) * dt;
     if (s.y > H + 6){ s.y = -6; s.x = Math.random()*W; }
@@ -570,6 +588,7 @@ function step(dt){
   }
   if (G.phase === 'boom'){
     G.boomT += dt;
+    if (G.deer) for (const d of G.deer){ d.x += d.vx*dt; d.y += d.vy*dt; }   // the herd keeps flying clear
     if (G.boomT < 1.0 && G.crashSite){   // sustained fireball + smoke column
       for (let i=0;i<2;i++)
         particles.push({kind:'fire', x: G.crashSite.x + (Math.random()*36-18), y: G.crashSite.y - Math.random()*14,
@@ -583,10 +602,17 @@ function step(dt){
   if (G.phase === 'over' || G.phase === 'levelclear' || G.phase === 'levelfail') return;
   if (G.phase !== 'play') return;
 
-  G.vx = Math.min(340, G.cfg.speed + G.delivered * 2.4);
+  G.spdTgt = keys.right ? 2 : keys.left ? 0.5 : 1;
+  const vBase = Math.min(340, G.cfg.speed + G.delivered * 2.4);
+  const vTgt = vBase * G.spdTgt, vAcc = vBase / 1.5;      // ~1.5 s per full speed step
+  G.vx = G.vx < vTgt ? Math.min(vTgt, G.vx + vAcc*dt) : Math.max(vTgt, G.vx - vAcc*dt);
   G.sleigh.x += G.vx * dt;
   G.camX = G.sleigh.x - 260;
   ensureStructures();
+  for (const p of G.planes){ p.x += p.dir * p.spd * dt;
+    p.y = p.by + Math.sin(G.t2*0.7 + p.ph) * (AIRC[p.kind] || AIRC.jet).amp
+        + (p.kind === 'heli' ? Math.sin(G.t2*3.1 + p.ph) * 1.5 : 0); }
+  if (G.planes.length) G.planes = G.planes.filter(p => p.x > G.camX - 500 && p.x < G.sleigh.x + 4400);
 
   if (!G.gift && !(G.queue && G.queue.length) && !G.target && G.bagLeft > 0) pickTarget();
   else if (G.gift && G.target && G.queue && G.queue.length){
@@ -629,6 +655,15 @@ function step(dt){
         if ((ry !== null || (xp >= h.x && xp <= h.x + h.w)) && (groundY - h.h) < best){ best = groundY - h.h; cause = 'A HOUSE'; }
       }
       beginDoom('CRASHED INTO ' + cause);
+      return;
+    }
+  }
+
+  // sleigh vs air traffic
+  for (const p of G.planes){
+    const A = AIRC[p.kind] || AIRC.jet;
+    if (Math.abs(G.sleigh.x - p.x) < A.cdx && Math.abs(G.sleigh.y - p.y) < A.cdy){
+      beginDoom(p.dir > 0 ? A.tag[0] : A.tag[1]);
       return;
     }
   }
@@ -905,7 +940,7 @@ function drawCone(){
   }
   ctx.stroke();
 }
-function drawDeer(x, y, sc, flee){
+function drawDeer(x, y, sc, flee, nose){
   ctx.save(); ctx.translate(x,y); ctx.scale(sc,sc);
   const bob = Math.sin(G.t2*(flee?14:9)+x*0.05)*3;
   ctx.translate(0, bob);
@@ -919,22 +954,136 @@ function drawDeer(x, y, sc, flee){
   ctx.fillStyle = '#1d1d1d'; ctx.beginPath(); ctx.arc(25,-21, 1.6, 0, TAU); ctx.fill();
   ctx.fillStyle = '#d43a3a'; ctx.beginPath(); ctx.arc(20,-6, 3, 0, TAU); ctx.fill();
   ctx.fillStyle = '#f2f6ff'; ctx.beginPath(); ctx.ellipse(-20,-14, 6, 3, -0.5, 0, TAU); ctx.fill();
+  if (nose){
+    ctx.save();
+    ctx.fillStyle = 'rgba(255,80,50,0.28)'; ctx.beginPath(); ctx.arc(29,-23, 11, 0, TAU); ctx.fill();
+    ctx.shadowColor = 'rgba(255,70,45,1)'; ctx.shadowBlur = 14;
+    ctx.fillStyle = '#ff3b30'; ctx.beginPath(); ctx.arc(29,-23, 5.5, 0, TAU); ctx.fill();
+    ctx.shadowBlur = 5; ctx.beginPath(); ctx.arc(29,-23, 5.5, 0, TAU); ctx.fill(); ctx.restore();
+  }
   ctx.restore();
 }
-function drawSleigh(){
-  if (G.phase === 'menu'){
-    drawDeer(G.sleigh.x + 158, G.sleigh.y + 2 + Math.sin(G.t2*1.7)*8, 0.9, false);
-    drawDeer(G.sleigh.x + 100, G.sleigh.y + 16 + Math.sin(G.t2*1.7+1)*8, 1.0, false);
-  } else if (G.phase === 'doomed'){
-    if (G.deer) for (const d of G.deer) drawDeer(d.x, d.y, 0.95, true);
-  } else if (G.phase !== 'boom' && G.phase !== 'over'){
-    drawDeer(G.sleigh.x + 158, G.sleigh.y + 2, 0.9, false);
-    drawDeer(G.sleigh.x + 100, G.sleigh.y + 16, 1.0, false);
+// air traffic classes: size (half-extents), collision box, bob, speed multipliers (same-dir / oncoming), chevron glyph, death causes
+const AIRC = {
+  heli:  {hw:26, hh:14, cdx:40, cdy:22, amp:7, spdB:1.45, spdF:1.05, glyph:'🚁', fs:15, tag:['CLIPPED BY A NEWS HELICOPTER','HEAD-ON WITH A NEWS HELICO']},
+  jet:   {hw:34, hh:10, cdx:48, cdy:22, amp:5, spdB:2.2,  spdF:1.15, glyph:'✈',  fs:14, tag:['CLIPPED BY A CHARTER PLANE','HEAD-ON WITH THE MAIL PLANE']},
+  liner: {hw:48, hh:14, cdx:62, cdy:26, amp:5, spdB:2.1,  spdF:1.25, glyph:'✈',  fs:17, tag:['CLIPPED BY A DREAMLINER','HEAD-ON WITH A DREAMLINER']},
+  jumbo: {hw:68, hh:20, cdx:82, cdy:32, amp:3, spdB:2.35, spdF:1.35, glyph:'✈',  fs:21, tag:['CLIPPED BY A JUMBO JET','HEAD-ON WITH A CARGO JUMBO']},
+};
+function drawPlane(p){
+  const k = p.kind || 'jet';
+  if (k === 'heli') return drawHeli(p);
+  if (k === 'jumbo') return drawJumbo(p);
+  if (k === 'liner') return drawLiner(p);
+  return drawJet(p);
+}
+function drawJet(p){
+  ctx.save(); ctx.translate(p.x, p.y); ctx.scale(p.dir, 1);
+  for (let i=1;i<=3;i++){ ctx.fillStyle = 'rgba(220,230,255,'+(0.14/i).toFixed(2)+')';
+    ctx.beginPath(); ctx.arc(-40 - i*16, Math.sin(p.ph+i)*2, 3+i, 0, TAU); ctx.fill(); }
+  ctx.fillStyle = '#dfe6f2'; ctx.beginPath(); ctx.ellipse(0, 0, 30, 7, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#b8281f'; ctx.beginPath(); ctx.moveTo(-32,-2); ctx.lineTo(-30,-13); ctx.lineTo(-20,-13); ctx.lineTo(-22,-2); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#c9d4e8'; ctx.beginPath(); ctx.moveTo(-6,0); ctx.lineTo(14,-14); ctx.lineTo(21,-14); ctx.lineTo(6,0); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#33405c'; ctx.fillRect(8,-4, 11, 5);
+  ctx.strokeStyle = 'rgba(200,215,240,0.75)'; ctx.lineWidth = 2;
+  const pa = Math.abs(Math.cos(G.t2*28 + p.ph)) * 4;
+  ctx.beginPath(); ctx.moveTo(30+pa, -8); ctx.lineTo(30+pa, 8); ctx.stroke();
+  if ((G.t2*2.2 + p.ph) % 1 < 0.55){
+    ctx.save(); ctx.shadowColor = 'rgba(255,60,40,1)'; ctx.shadowBlur = 8;
+    ctx.fillStyle = '#ff4030'; ctx.beginPath(); ctx.arc(-24,-10, 2.4, 0, TAU); ctx.fill(); ctx.restore();
   }
+  ctx.restore();
+}
+// news helicopter: bobbing bubble, spinning mast rotor + tail rotor, skids
+function drawHeli(p){
+  ctx.save(); ctx.translate(p.x, p.y); ctx.scale(p.dir, 1);
+  ctx.fillStyle = 'rgba(220,230,255,0.10)';
+  for (let i=1;i<=2;i++){ ctx.beginPath(); ctx.arc(-30 - i*12, 8+i*3, 3+i, 0, TAU); ctx.fill(); }
+  ctx.fillStyle = '#eef2fa'; ctx.beginPath(); ctx.ellipse(2, 0, 17, 10, 0, 0, TAU); ctx.fill();   // cabin
+  ctx.fillStyle = '#2b62c9'; ctx.fillRect(-16,-4, 2, 8);                                          // stripe
+  ctx.fillStyle = '#dfe6f2'; ctx.beginPath(); ctx.moveTo(-12,-3); ctx.lineTo(-46,-2); ctx.lineTo(-46,2); ctx.lineTo(-12,3); ctx.closePath(); ctx.fill(); // tail boom
+  ctx.fillStyle = '#b8281f'; ctx.beginPath(); ctx.moveTo(-40,-2); ctx.lineTo(-47,-14); ctx.lineTo(-42,-14); ctx.lineTo(-36,-2); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#33405c'; ctx.beginPath(); ctx.arc(10,-2, 6, 0, TAU); ctx.fill();              // bubble cockpit
+  ctx.fillStyle = '#8fa2c8'; ctx.fillRect(-2,-14, 4, 4);                                          // mast
+  // skids
+  ctx.strokeStyle = '#7d8db0'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(-8,10); ctx.lineTo(-8,14); ctx.moveTo(6,9); ctx.lineTo(6,14); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-14,14); ctx.lineTo(14,14); ctx.stroke();
+  // tail rotor (spinning)
+  const ta = Math.abs(Math.cos(G.t2*35 + p.ph)) * 8;
+  ctx.strokeStyle = 'rgba(40,52,80,0.9)'; ctx.beginPath(); ctx.moveTo(-47,-14-ta); ctx.lineTo(-47,-14+ta); ctx.stroke();
+  // main rotor: illusion via cos-scaled blade + disc smear
+  const cs = Math.cos(G.t2*30 + p.ph);
+  ctx.fillStyle = 'rgba(215,228,250,0.16)'; ctx.beginPath(); ctx.ellipse(0,-15, 36, 3, 0, 0, TAU); ctx.fill();
+  ctx.strokeStyle = '#2c3a5c'; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.moveTo(-36*cs, -15); ctx.lineTo(36*cs, -15); ctx.stroke();
+  if ((G.t2*2.2 + p.ph) % 1 < 0.55){
+    ctx.save(); ctx.shadowColor = 'rgba(255,60,40,1)'; ctx.shadowBlur = 8;
+    ctx.fillStyle = '#ff4030'; ctx.beginPath(); ctx.arc(0,-16, 2.2, 0, TAU); ctx.fill(); ctx.restore();
+  }
+  ctx.restore();
+}
+// 747-class jumbo: double-size twin-deck hump, 4 engines (2 visible), tall tail, contrail
+function drawJumbo(p){
+  ctx.save(); ctx.translate(p.x, p.y); ctx.scale(p.dir, 1);
+  ctx.fillStyle = 'rgba(235,242,255,0.20)'; ctx.fillRect(-190,-2, 96, 4);                        // contrail
+  ctx.fillStyle = 'rgba(235,242,255,0.10)'; ctx.fillRect(-290,-1, 100, 2);
+  ctx.fillStyle = '#f2f5fc'; ctx.beginPath(); ctx.ellipse(0, 0, 62, 11, 0, 0, TAU); ctx.fill();  // main deck
+  ctx.beginPath(); ctx.ellipse(24, -11, 24, 8, 0, 0, TAU); ctx.fill();                           // upper deck hump
+  ctx.fillStyle = '#b8281f'; ctx.beginPath(); ctx.moveTo(-50,-4); ctx.lineTo(-44,-34); ctx.lineTo(-26,-34); ctx.lineTo(-32,-2); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#c9d4e8'; ctx.beginPath(); ctx.moveTo(-8,4); ctx.lineTo(26,26); ctx.lineTo(38,26); ctx.lineTo(10,4); ctx.closePath(); ctx.fill(); // wing
+  ctx.fillStyle = '#33405c';                                                                  // engines x2
+  ctx.beginPath(); ctx.ellipse(16,12, 10, 6, 0, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(-6,13, 9, 5, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#33486e';
+  for (let x=-34; x<=44; x+=8) ctx.fillRect(x, -2, 3, 3);                                       // windows
+  for (let x=12; x<=38; x+=8) ctx.fillRect(x, -12, 3, 3);                                       // upper deck
+  ctx.fillStyle = '#b8281f'; ctx.fillRect(52,-6, 10, 7);                                        // nose stripe
+  if ((G.t2*2.2 + p.ph) % 1 < 0.55){
+    ctx.save(); ctx.shadowColor = 'rgba(255,60,40,1)'; ctx.shadowBlur = 10;
+    ctx.fillStyle = '#ff4030'; ctx.beginPath(); ctx.arc(-44,-32, 3, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.arc(38,26, 2.4, 0, TAU); ctx.fill(); ctx.restore();
+  }
+  ctx.restore();
+}
+// Dreamliner: sleek long tube, raked swept wing, two big engines, raked tail
+function drawLiner(p){
+  ctx.save(); ctx.translate(p.x, p.y); ctx.scale(p.dir, 1);
+  ctx.fillStyle = 'rgba(235,242,255,0.14)'; ctx.fillRect(-150,-1, 80, 3);
+  ctx.fillStyle = '#eef2fa'; ctx.beginPath(); ctx.ellipse(0, 0, 46, 7.5, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#2b3a66'; ctx.beginPath(); ctx.moveTo(-38,-3); ctx.lineTo(-32,-21); ctx.lineTo(-22,-21); ctx.lineTo(-26,-1); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#c9d4e8'; ctx.beginPath(); ctx.moveTo(-6,3); ctx.lineTo(16,20); ctx.lineTo(26,21); ctx.lineTo(6,3); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#1d2740'; ctx.beginPath(); ctx.ellipse(12,11, 7.5, 5, 0.15, 0, TAU); ctx.fill();   // big gapper engine
+  ctx.fillStyle = '#9fb4d8'; ctx.beginPath(); ctx.ellipse(15,11, 3, 3.4, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#2b3a66';
+  for (let x=-26; x<=32; x+=7) ctx.fillRect(x, -1.5, 2.6, 2.6);                                 // window band
+  ctx.fillStyle = '#2b3a66'; ctx.beginPath(); ctx.moveTo(30,-6); ctx.quadraticCurveTo(44,-7, 46,0); ctx.lineTo(34,2); ctx.closePath(); ctx.fill(); // raked nose
+  if ((G.t2*2.2 + p.ph) % 1 < 0.55){
+    ctx.save(); ctx.shadowColor = 'rgba(255,60,40,1)'; ctx.shadowBlur = 9;
+    ctx.fillStyle = '#ff4030'; ctx.beginPath(); ctx.arc(-32,-20, 2.6, 0, TAU); ctx.fill(); ctx.restore();
+  }
+  ctx.restore();
+}
+// full canonical team: Rudolph leads, then Dasher/Dancer, Prancer/Vixen, Comet/Cupid, Donner/Blitzen
+const DEER_SLOTS = [[120,-8],[94,10],[94,-28],[68,10],[68,-28],[42,10],[42,-28],[24,8],[24,-26]];
+function drawTeam(bob){
+  for (let i = DEER_SLOTS.length-1; i >= 0; i--){
+    const s = DEER_SLOTS[i];
+    const dy = bob ? Math.sin(G.t2*1.7 + i*0.9)*8 : 0;
+    drawDeer(G.sleigh.x + s[0], G.sleigh.y + s[1] + dy, 0.62, false, i === 0);
+  }
+}
+function drawFleeingDeer(){ if (G.deer) for (const d of G.deer) drawDeer(d.x, d.y, 0.52, true, d.n); }
+function drawSleigh(){
+  if (G.phase === 'menu'){ drawTeam(true); }
+  else if (G.phase === 'doomed'){ drawFleeingDeer(); }
+  else if (G.phase === 'boom' || G.phase === 'over'){ drawFleeingDeer(); return; }
+  else { drawTeam(false); }
   if (G.phase === 'boom' || G.phase === 'over') return;
   ctx.save();
   ctx.translate(G.sleigh.x, G.sleigh.y);
   ctx.rotate(G.sleigh.tilt + (G.phase==='doomed' ? G.doomedT*1.4 : 0));
+  ctx.scale(0.8, 0.8);
   ctx.strokeStyle = '#ffd23d'; ctx.lineWidth = 3.5;
   ctx.beginPath(); ctx.moveTo(-34,18); ctx.quadraticCurveTo(-40,10,-30,10); ctx.moveTo(-34,18); ctx.lineTo(26,18); ctx.quadraticCurveTo(34,18,34,10); ctx.stroke();
   ctx.fillStyle = '#b8281f';
@@ -947,14 +1096,14 @@ function drawSleigh(){
   ctx.fillStyle = '#c8342a'; ctx.beginPath(); ctx.moveTo(-17,-26); ctx.quadraticCurveTo(-8,-40, 6,-30); ctx.lineTo(4,-24); ctx.closePath(); ctx.fill();
   ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(7,-31, 3.4, 0, TAU); ctx.fill();
   ctx.fillStyle = '#d43a3a'; ctx.beginPath(); ctx.arc(-14,-16, 9, 0.6, 3.6); ctx.arc(-16,-6, 12, 2.6, 4.6); ctx.fill();
-  ctx.strokeStyle = 'rgba(0,0,0,0.25)'; ctx.lineWidth = 6;
-  ctx.beginPath(); ctx.moveTo(24,4); ctx.lineTo(100,2); ctx.stroke();
+  ctx.strokeStyle = 'rgba(0,0,0,0.25)'; ctx.lineWidth = 5;
+  ctx.beginPath(); ctx.moveTo(24,2); ctx.lineTo(86,-4); ctx.moveTo(24,6); ctx.lineTo(96,4); ctx.stroke();
   if (G.gift){
-    ctx.font = '20px system-ui'; ctx.textAlign = 'center';
+    ctx.font = '17px system-ui'; ctx.textAlign = 'center';
     ctx.fillText(G.gift.e, 0, 4);
   }
   ctx.restore();
-  if (Math.random() < 0.6) particles.push({x: G.sleigh.x - 30 + Math.random()*10, y: G.sleigh.y + Math.random()*14,
+  if (Math.random() < 0.6) particles.push({x: G.sleigh.x - 26 + Math.random()*8, y: G.sleigh.y + Math.random()*12,
     vx: -40, vy: 8, life: 0.5, t: 0, col: 'rgba(255,255,255,0.5)', size: 2+Math.random()*2, grav: -30});
 }
 function drawParticles(){
@@ -1131,6 +1280,11 @@ function drawHUD(){
   panel(W-190, 112, 176, 30);
   ctx.fillStyle = '#9fe0ff'; ctx.font = '12px system-ui';
   ctx.fillText('WIND ' + wd + ' ' + Math.abs(Math.round(G.wind)), W-26, 132);
+  if ((G.spdTgt || 1) !== 1){
+    panel(W-190, 150, 176, 30);
+    ctx.fillStyle = G.spdTgt > 1 ? '#ffd23d' : '#9fe0ff'; ctx.font = '12px system-ui';
+    ctx.fillText('SPEED ×' + (G.spdTgt > 1 ? '2' : '½') + (G.vx !== undefined && Math.abs(G.vx / Math.min(340, G.cfg.speed + G.delivered*2.4) - G.spdTgt) > 0.06 ? '…' : ''), W-26, 170);
+  }
   // floats
   for (const f of floats){
     ctx.globalAlpha = Math.max(0, 1 - f.t/1.4);
@@ -1153,19 +1307,21 @@ function drawMenu(){
   drawSlayerLogo(W/2, H*0.30, clamp(W/700, 0.62, 1.25), true);
   ctx.textAlign = 'center';
   ctx.fillStyle = '#e8eefc'; ctx.font = 'bold 16px system-ui';
-  ctx.fillText('FLY THE BAG · DROP THE GIFTS · MIND THE CONE', W/2, H*0.30 + 150);
+  ctx.fillText('FLY THE BAG · DROP THE GIFTS · MIND THE CONE', W/2, H*0.30 + 108*clamp(W/700, 0.62, 1.25) + 54);
   ctx.fillStyle = '#aebadf'; ctx.font = '13px system-ui';
   const lines = [
-    '▲/▼ or W/S — altitude · SPACE — release gift · each level = one bag of gifts',
+    '▲/▼ or W/S — altitude · ◀/▶ or A/D — half / double speed',
+    'SPACE — release gift · each level = one bag of gifts',
     'Drop in the cone: 🎁 delivered +5% · missed −8% · never delivered −4%',
     '⚡ Some homes want 2–3 gifts — tap again fast, the cone is wider there',
     'Climb over pines, cell towers and skyscrapers — hit one and the run ends',
+    'Shared airspace: 🚁 helis, jets, dreamliners & jumbos never yield — chevrons warn you',
     'Finish the bag with spirit above 60% to clear the level',
   ];
-  lines.forEach((L,i)=>ctx.fillText(L, W/2, H*0.55 + i*22));
+  lines.forEach((L,i)=>ctx.fillText(L, W/2, H*0.30 + 108*clamp(W/700, 0.62, 1.25) + 86 + i*22));
   ctx.fillStyle = Math.sin(G.t2*5) > 0 ? '#ffd23d' : '#fff';
   ctx.font = 'bold 20px system-ui';
-  ctx.fillText('PRESS SPACE TO FLY', W/2, H*0.80);
+  ctx.fillText('PRESS SPACE TO FLY', W/2, H*0.88);
 }
 function drawOver(){
   ctx.fillStyle = 'rgba(8,4,6,0.78)'; ctx.fillRect(0,0,W,H);
@@ -1222,6 +1378,7 @@ function render(){
     else if (o.type === 'tower') drawTower(o);
     else drawSky(o);
   }
+  if (G.planes) for (const p of G.planes) drawPlane(p);
   for (const h of G.houses){
     if (h.x + h.w < G.camX - 160 || h.x > G.camX + W + 160) continue;
     drawHouse(h);
@@ -1230,9 +1387,22 @@ function render(){
   if (G.phase === 'play' && !G.paused) drawCone();
   drawFalling();
   drawParticles();
-  if (G.phase !== 'menu' && G.phase !== 'boom' && G.phase !== 'over') drawSleigh();
-  else if (G.phase === 'menu') drawSleigh();
+  drawSleigh();   // handles every phase internally (menu formation, fleeing herd in doomed/boom/over)
   ctx.restore();
+  // off-screen air-traffic warning chevrons
+  if (G.phase === 'play' && G.planes && G.planes.length){
+    ctx.textAlign = 'center';
+    for (const p of G.planes){
+      const sxp = p.x - G.camX;
+      if (sxp > -10 && sxp < W + 10) continue;
+      if (Math.abs(p.x - G.sleigh.x) > 1150) continue;
+      if ((G.t2*3 + p.ph) % 1 > 0.6) continue;
+      const A = AIRC[p.kind] || AIRC.jet;
+      ctx.fillStyle = p.kind === 'jumbo' ? '#ff3a2e' : '#ff5a4a';
+      ctx.font = 'bold ' + A.fs + 'px system-ui';
+      ctx.fillText(p.dir > 0 ? A.glyph + '→' : '←' + A.glyph, sxp < 0 ? 24 : W - 24, clamp(p.y + 6, 40, H - 30));
+    }
+  }
   for (const s of snow){ ctx.fillStyle = 'rgba(255,255,255,0.8)'; ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, TAU); ctx.fill(); }
   if (G.flash > 0){ ctx.fillStyle = `rgba(255,240,160,${(0.25*G.flash).toFixed(3)})`; ctx.fillRect(0,0,W,H); }
   if (G.redFlash > 0){ ctx.fillStyle = `rgba(220,40,30,${(0.3*G.redFlash).toFixed(3)})`; ctx.fillRect(0,0,W,H); }
@@ -1247,7 +1417,7 @@ function render(){
 }
 
 // ---------- Input / flow ----------
-const keys = { up:false, down:false };
+const keys = { up:false, down:false, left:false, right:false };
 function enterAction(){
   if (!G) return;
   if (G.phase === 'levelclear') startLevel(G.level+1, G.spirit, G.score);
@@ -1263,6 +1433,9 @@ function spaceAction(){
 window.addEventListener('keydown', e => {
   if (['ArrowUp','KeyW'].includes(e.code)) keys.up = true;
   if (['ArrowDown','KeyS'].includes(e.code)) keys.down = true;
+  if (['ArrowRight','KeyD'].includes(e.code)) keys.right = true;
+  if (['ArrowLeft','KeyA'].includes(e.code)) keys.left = true;
+  if (['ArrowRight','ArrowLeft'].includes(e.code)) e.preventDefault();
   if (e.code === 'Space'){ e.preventDefault(); spaceAction(); }
   if (e.code === 'Enter'){ enterAction(); }
   if (e.code === 'KeyR'){ if (G.phase==='over') startRun(); }
@@ -1272,6 +1445,8 @@ window.addEventListener('keydown', e => {
 window.addEventListener('keyup', e => {
   if (['ArrowUp','KeyW'].includes(e.code)) keys.up = false;
   if (['ArrowDown','KeyS'].includes(e.code)) keys.down = false;
+  if (['ArrowRight','KeyD'].includes(e.code)) keys.right = false;
+  if (['ArrowLeft','KeyA'].includes(e.code)) keys.left = false;
 });
 for (const btn of document.querySelectorAll('#tbtns button')){
   const k = btn.dataset.k;
@@ -1287,7 +1462,6 @@ let last = performance.now();
 function frame(now){
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   if (G){
-    G.t2 += dt;
     if (G.phase === 'menu'){ G.camX += 70*dt; G.sleigh.x = G.camX + 260; G.sleigh.y = H*0.3 + Math.sin(G.t2*0.9)*30; ensureStructures(); }
   }
   step(dt);
@@ -1323,6 +1497,9 @@ window.SLEIGH = {
     zone: G.gift ? G.gift.zone : null,
     zpos: (G.gift && G.target) ? zonePos(G.target, G.gift.zone) : null,
     fallings: G.fallings.length, obstacles: G.obstacles.length, houses: G.houses.length,
+    spdMul: G.spdMul || 1, spdTgt: G.spdTgt || 1, vx: Math.round(G.vx),
+    planes: (G.planes||[]).map(p => { const A = AIRC[p.kind] || AIRC.jet;
+      return [Math.round(p.x-A.hw), Math.round(p.x+A.hw), Math.round(p.y-A.hh), Math.round(p.y+A.hh), p.dir, p.kind||'jet']; }),
     obs: G.obstacles.filter(o => (o.x+o.w) > G.sleigh.x - 100 && o.x < G.sleigh.x + 1400)
                     .map(o => [Math.round(o.hitX1), Math.round(o.hitX2), Math.round(o.hitTop)]) }; },
   setKey(k,v){ keys[k] = !!v; },

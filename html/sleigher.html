@@ -13,7 +13,7 @@
     pointer-events:auto;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
   #tknob{position:absolute;left:50%;top:50%;width:60px;height:60px;margin:-30px 0 0 -30px;border-radius:50%;
     background:radial-gradient(circle at 40% 35%, #ffffffd8, #b9c6dd 75%);box-shadow:0 3px 10px #0008;pointer-events:none}
-  #tcdrop{position:fixed;left:178px;bottom:44px;width:92px;height:92px;border-radius:50%;display:none;z-index:6;
+  #tcdrop{position:fixed;right:18px;bottom:44px;width:92px;height:92px;border-radius:50%;display:none;z-index:6;
     border:2px solid #ffd23d66;background:radial-gradient(circle at 42% 36%, #e63946, #8f0f22 78%);color:#fff;font-size:34px;line-height:1;
     pointer-events:auto;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
     align-items:center;justify-content:center;flex-direction:column;padding:0}
@@ -39,7 +39,7 @@ function resize(){
   W = window.innerWidth; H = window.innerHeight;
   cvs.width = Math.round(W * DPR); cvs.height = Math.round(H * DPR);
   cvs.style.width = W + 'px'; cvs.style.height = H + 'px';
-  groundY = H - 90;
+  groundY = H - 56;
   if (G && G.sleigh) G.sleigh.y = clamp(G.sleigh.y, 70, groundY - 20);
 }
 window.addEventListener('resize', resize);
@@ -78,7 +78,7 @@ function levelCfg(n){
     towerP: n >= 2 ? Math.min(0.28, 0.04 + 0.05*n) : 0,
     skyP:  n >= 3 ? Math.min(0.22, 0.02 + 0.05*n) : 0,
     mult:  Math.min(0.26, 0.07 + 0.03*n),
-    planeP: n<=1 ? 0.16 : Math.min(0.40, 0.10 + 0.06*n),
+    planeP: n<=1 ? 0.32 : Math.min(0.66, 0.20 + 0.12*n),
     towerTop: clamp(towerTop, ceilT, groundY - 150),
     skyTop:   clamp(skyTop,   ceilS, groundY - 230),
     ceilTree,
@@ -297,7 +297,7 @@ function genStructures(until){
       else if (roll < G.cfg.skyP + G.cfg.towerP + G.cfg.treeP) G.obstacles.push(newObstacle('tree', ox + G.rng()*oRoom, G.cfg, G.rng));
     }
     // air traffic: sparse, never within ~1500px of the sleigh at spawn, never the same plane twice in a thin strip
-    if (hx + 1200 - G.lastPlaneX > 1500 && G.rng() < G.cfg.planeP){
+    if (hx + 1200 - G.lastPlaneX > 780 && G.rng() < G.cfg.planeP){
       G.lastPlaneX = hx + 1200;
       const same = G.rng() < 0.5;
       const kroll = G.rng();
@@ -652,7 +652,7 @@ function step(dt){
     else if (c.x > c.b){ c.x = c.b; c.dir = -1; }
   }
   if (G.cars.length) G.cars = G.cars.filter(c => c.b > G.camX - 260);
-  const wantCars = G.level >= 2 ? 2 : 1;
+  const wantCars = G.level >= 2 ? 4 : 2;
   while (G.cars.length < wantCars){
     if (!G.carBag.length){
       const s = CAR_KINDS.slice();                                   // shuffled bag => all six models cycle
@@ -1206,7 +1206,7 @@ const CARART = {
   }},
 };
 function drawRoadCars(){
-  const rt = groundY + 14;
+  const rt = groundY + 12;
   ctx.fillStyle = '#262b3a'; ctx.fillRect(G.camX - 20, rt, W + 40, 30);
   ctx.fillStyle = 'rgba(235,242,255,0.5)'; ctx.fillRect(G.camX - 20, rt - 2, W + 40, 3);   // plowed snow bank
   ctx.fillStyle = 'rgba(255,255,255,0.07)'; ctx.fillRect(G.camX - 20, rt + 27, W + 40, 3); // curb shade
@@ -1546,6 +1546,9 @@ function panel(x, y, w, h){
   ctx.beginPath(); ctx.roundRect(x, y, w, h, 10); ctx.fill(); ctx.stroke();
 }
 function drawHUD(){
+  // miniaturize the chrome: compact on phones, tightened on desktop
+  const hs = (window.matchMedia && window.matchMedia('(pointer:coarse)').matches) || W < 760 ? 0.6 : 0.8;
+  ctx.save(); ctx.scale(hs, hs);
   panel(14, 12, 260, 74);
   ctx.fillStyle = '#e8eefc'; ctx.font = 'bold 12px system-ui'; ctx.textAlign = 'left';
   ctx.fillText('CHRISTMAS SPIRIT', 26, 32);
@@ -1589,6 +1592,9 @@ function drawHUD(){
       if (G.queue && G.queue.length) { ctx.fillStyle = '#ffd23d'; ctx.font = 'bold 13px system-ui'; ctx.fillText('⚡ TAP AGAIN — ' + G.queue.length + ' LEFT AT THIS HOME', 26, 200); }
     }
   }
+  ctx.restore();
+  // right-hand column scales toward the right edge
+  ctx.save(); ctx.translate(W * (1 - hs), 0); ctx.scale(hs, hs);
   panel(W-190, 12, 176, 92);
   ctx.textAlign = 'right';
   ctx.fillStyle = '#ffe66d'; ctx.font = 'bold 20px system-ui'; ctx.fillText(String(G.score).padStart(6,'0'), W-26, 40);
@@ -1624,6 +1630,7 @@ function drawHUD(){
       ctx.fillText('HITS ' + Math.min(G.hits, CONFIG.hitsMax) + '/' + CONFIG.hitsMax, W-182, wy+13);
     }
   }
+  ctx.restore();
   // floats
   for (const f of floats){
     ctx.globalAlpha = Math.max(0, 1 - f.t/1.4);

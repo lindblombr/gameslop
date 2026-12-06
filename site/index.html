@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Gameslop — games built with AI</title>
-<meta name="description" content="Single-file browser games built with AI. No installs, no accounts — open and play.">
+<title>Gameslop — games built with AI. Open and play.</title>
+<meta name="description" content="Single-file browser games built with AI. No installs, no accounts — open and play. Sleigher and Void Runner, from the lab.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -13,90 +13,213 @@
     --bg-0:#0B1220; --bg-1:#101B30; --bg-2:#152441;
     --ink:#E9EFF5; --ink-dim:#A7B6C6; --ink-faint:#6E8093;
     --accent:#E8B04B; --accent-hi:#F5C86E; --teal:#4FB8AE;
+    --sleigher:#ffd23d; --void:#7b5cff; --void-hi:#9d85ff;
     --line:rgba(232,176,75,.16); --line-soft:rgba(167,182,198,.12);
-    --card:rgba(21,36,65,.66); --radius:16px;
+    --card:rgba(21,36,65,.66); --radius:18px;
     --font-display:"Space Grotesk",system-ui,-apple-system,sans-serif;
     --font-body:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
     --font-mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
   }
   *{margin:0;padding:0;box-sizing:border-box}
-  body{font-family:var(--font-body);background:var(--bg-0);color:var(--ink);line-height:1.6;-webkit-font-smoothing:antialiased}
+  html{scroll-behavior:smooth}
+  @media (prefers-reduced-motion:reduce){
+    html{scroll-behavior:auto}
+    *,*::before,*::after{animation-duration:.001s!important;transition-duration:.001s!important}
+  }
+  body{font-family:var(--font-body);background:var(--bg-0);color:var(--ink);line-height:1.6;-webkit-font-smoothing:antialiased;overflow-x:hidden}
   ::selection{background:var(--accent);color:#141005}
   a{color:inherit;text-decoration:none}
-  .wrap{max-width:1000px;margin:0 auto;padding:0 24px}
-  .kicker{font-family:var(--font-mono);font-size:.76rem;letter-spacing:.16em;text-transform:uppercase;color:var(--teal);margin-bottom:12px}
-  h1{font-family:var(--font-display);font-weight:700;font-size:clamp(2rem,4vw,2.9rem);line-height:1.1;letter-spacing:-.015em}
-  h2{font-family:var(--font-display);font-weight:700;font-size:1.35rem;margin-bottom:14px}
-  .btn{display:inline-flex;align-items:center;gap:9px;font-family:var(--font-display);font-weight:600;font-size:.95rem;padding:12px 22px;border-radius:11px;border:1px solid transparent;cursor:pointer;transition:transform .15s,box-shadow .15s,background .15s,border-color .15s}
-  .btn-primary{background:var(--accent);color:#221604;box-shadow:0 6px 20px rgba(232,176,75,.25)}
-  .btn-primary:hover{background:var(--accent-hi);transform:translateY(-1px)}
-  .btn-ghost{border-color:var(--line);color:var(--ink)}
-  .btn-ghost:hover{border-color:var(--accent);color:var(--accent)}
+  img{display:block;max-width:100%}
+  .wrap{max-width:1080px;margin:0 auto;padding:0 24px}
+
+  /* ---- top bar ---- */
   .topline{position:sticky;top:0;z-index:50;background:rgba(11,18,32,.85);backdrop-filter:blur(12px);border-bottom:1px solid var(--line-soft)}
   .topline .wrap{display:flex;align-items:center;height:56px;gap:20px}
   .topline .home{font-family:var(--font-mono);font-size:.8rem;color:var(--ink-dim)}
   .topline .home:hover{color:var(--accent)}
-  .topline .sp{margin-left:auto;font-family:var(--font-mono);font-size:.74rem;color:var(--ink-faint);letter-spacing:.1em;text-transform:uppercase}
-  footer{border-top:1px solid var(--line-soft);padding:32px 0;color:var(--ink-faint);font-size:.85rem;margin-top:60px}
-</style>
+  .topline .sp{margin-left:auto;font-family:var(--font-mono);font-size:.74rem;color:var(--ink-faint);letter-spacing:.12em;text-transform:uppercase}
 
-<style>
-  .hero{{background:radial-gradient(900px 420px at 80% -10%,rgba(79,184,174,.14),transparent 60%),linear-gradient(180deg,var(--bg-1) 0%,var(--bg-0) 80%);border-bottom:1px solid var(--line-soft);padding:72px 0 60px}}
-  .hero p.lede{{color:var(--ink-dim);font-size:1.08rem;max-width:40rem;margin-top:14px}}
-  .grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(19rem,1fr));gap:18px;margin-top:36px}}
-  .game-card{{display:block;background:var(--card);border:1px solid var(--line-soft);border-top:3px solid var(--card-accent,var(--accent));border-radius:var(--radius);padding:26px;transition:transform .15s,border-color .15s}}
-  .game-card:hover{{transform:translateY(-3px);border-color:var(--card-accent,var(--accent))}}
-  .gc-badge{{font-family:var(--font-mono);font-size:.68rem;letter-spacing:.12em;color:var(--card-accent,var(--accent));border:1px solid var(--line);border-radius:999px;padding:4px 11px}}
-  .game-card h3{{font-family:var(--font-display);font-size:1.5rem;margin:14px 0 2px}}
-  .gc-sub{{font-family:var(--font-mono);font-size:.8rem;color:var(--ink-faint);margin-bottom:12px}}
-  .game-card p{{color:var(--ink-dim);font-size:.93rem}}
-  .gc-cta{{display:inline-block;margin-top:16px;font-family:var(--font-display);font-weight:600;font-size:.9rem;color:var(--card-accent,var(--accent))}}
-  section{{padding:48px 0}}
+  /* ---- hero ---- */
+  .hero{position:relative;background:radial-gradient(1000px 460px at 85% -12%,rgba(123,92,255,.16),transparent 60%),radial-gradient(820px 420px at 5% 10%,rgba(255,210,61,.08),transparent 55%),linear-gradient(180deg,var(--bg-1) 0%,var(--bg-0) 82%);border-bottom:1px solid var(--line-soft);overflow:hidden}
+  .hero::after{content:"";position:absolute;left:0;right:0;bottom:0;height:3px;background:repeating-linear-gradient(90deg,var(--accent) 0 30px,transparent 30px 62px);opacity:.28}
+  .hero-inner{padding:76px 0 64px;text-align:center}
+  .eyebrow{display:inline-flex;align-items:center;gap:8px;font-family:var(--font-mono);font-size:.76rem;letter-spacing:.15em;text-transform:uppercase;color:var(--accent);border:1px solid var(--line);border-radius:999px;padding:6px 14px;margin-bottom:22px}
+  .eyebrow .dot{width:7px;height:7px;border-radius:50%;background:var(--teal);box-shadow:0 0 10px var(--teal)}
+  h1{font-family:var(--font-display);font-weight:700;font-size:clamp(2.3rem,5vw,3.6rem);line-height:1.05;letter-spacing:-.02em;text-wrap:balance;margin-bottom:16px}
+  h1 .grad{background:linear-gradient(92deg,var(--sleigher),var(--void-hi));-webkit-background-clip:text;background-clip:text;color:transparent}
+  .lede{color:var(--ink-dim);font-size:1.1rem;max-width:44rem;margin:0 auto 30px}
+  .cta-row{display:flex;gap:14px;justify-content:center;flex-wrap:wrap}
+  .btn{display:inline-flex;align-items:center;gap:9px;font-family:var(--font-display);font-weight:600;font-size:.98rem;padding:13px 24px;border-radius:12px;border:1px solid transparent;cursor:pointer;transition:transform .15s,box-shadow .15s,background .15s,border-color .15s}
+  .btn-primary{background:var(--accent);color:#221604;box-shadow:0 6px 20px rgba(232,176,75,.25)}
+  .btn-primary:hover{background:var(--accent-hi);transform:translateY(-1px)}
+  .btn-ghost{border-color:var(--line);color:var(--ink)}
+  .btn-ghost:hover{border-color:var(--accent);color:var(--accent)}
+
+  /* ---- stats strip ---- */
+  .stats{border-bottom:1px solid var(--line-soft);background:var(--bg-0)}
+  .stats .wrap{display:flex;gap:0;flex-wrap:wrap}
+  .stat{flex:1;min-width:150px;text-align:center;padding:22px 12px;border-right:1px solid var(--line-soft)}
+  .stat:last-child{border-right:0}
+  .stat .v{font-family:var(--font-display);font-weight:700;font-size:1.5rem;color:var(--accent-hi)}
+  .stat .l{font-family:var(--font-mono);font-size:.7rem;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-faint);margin-top:4px}
+
+  /* ---- game cards ---- */
+  section{padding:72px 0}
+  .kicker{font-family:var(--font-mono);font-size:.76rem;letter-spacing:.16em;text-transform:uppercase;color:var(--teal);margin-bottom:12px;text-align:center}
+  h2{font-family:var(--font-display);font-weight:700;font-size:clamp(1.6rem,3vw,2.2rem);letter-spacing:-.01em;margin-bottom:40px;text-align:center}
+  .game-card{display:grid;grid-template-columns:1.05fr .95fr;gap:0;background:var(--card);border:1px solid var(--line-soft);border-radius:var(--radius);overflow:hidden;margin-bottom:34px;transition:transform .18s,border-color .18s,box-shadow .18s}
+  .game-card:hover{transform:translateY(-3px);box-shadow:0 24px 60px rgba(0,0,0,.4)}
+  .game-card.sleigher:hover{border-color:var(--sleigher)}
+  .game-card.void:hover{border-color:var(--void)}
+  .gc-art{position:relative;min-height:280px;background:#04070d}
+  .game-card.sleigher .gc-art{background:radial-gradient(600px 300px at 50% 120%,rgba(255,210,61,.10),transparent 60%),#04070d}
+  .game-card.void .gc-art{background:radial-gradient(600px 300px at 50% 120%,rgba(123,92,255,.14),transparent 60%),#04070d}
+  .gc-art img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+  .gc-art .play-overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:linear-gradient(180deg,transparent 55%,rgba(4,8,16,.55));opacity:0;transition:opacity .18s}
+  .game-card:hover .play-overlay{opacity:1}
+  .play-overlay .play-pill{font-family:var(--font-display);font-weight:700;font-size:1.05rem;padding:13px 26px;border-radius:999px;background:rgba(11,18,32,.85);border:1px solid var(--line);backdrop-filter:blur(6px)}
+  .game-card.sleigher .play-overlay .play-pill{color:var(--sleigher);border-color:rgba(255,210,61,.5)}
+  .game-card.void .play-overlay .play-pill{color:var(--void-hi);border-color:rgba(123,92,255,.55)}
+  .gc-body{padding:34px 36px;display:flex;flex-direction:column}
+  .gc-badge{align-self:flex-start;font-family:var(--font-mono);font-size:.68rem;letter-spacing:.12em;text-transform:uppercase;border:1px solid var(--line);border-radius:999px;padding:4px 12px;margin-bottom:16px}
+  .game-card.sleigher .gc-badge{color:var(--sleigher);border-color:rgba(255,210,61,.4)}
+  .game-card.void .gc-badge{color:var(--void-hi);border-color:rgba(123,92,255,.5)}
+  .gc-body h3{font-family:var(--font-display);font-weight:700;font-size:1.9rem;letter-spacing:-.01em;line-height:1.1}
+  .gc-sub{font-family:var(--font-mono);font-size:.82rem;color:var(--ink-faint);margin:4px 0 14px}
+  .gc-body p.desc{color:var(--ink-dim);font-size:.97rem;margin-bottom:18px}
+  .gc-feats{list-style:none;margin-bottom:24px}
+  .gc-feats li{font-size:.9rem;color:var(--ink-dim);padding:5px 0 5px 24px;position:relative}
+  .gc-feats li::before{content:"▸";position:absolute;left:4px;color:var(--accent)}
+  .game-card.sleigher .gc-feats li::before{color:var(--sleigher)}
+  .game-card.void .gc-feats li::before{color:var(--void-hi)}
+  .gc-cta{margin-top:auto;display:inline-flex;align-items:center;gap:10px;font-family:var(--font-display);font-weight:700;font-size:1rem;padding:13px 26px;border-radius:12px;align-self:flex-start;transition:transform .15s,box-shadow .15s}
+  .game-card.sleigher .gc-cta{background:var(--sleigher);color:#221604;box-shadow:0 6px 20px rgba(255,210,61,.22)}
+  .game-card.sleigher .gc-cta:hover{transform:translateY(-1px);box-shadow:0 10px 26px rgba(255,210,61,.3)}
+  .game-card.void .gc-cta{background:var(--void);color:#fff;box-shadow:0 6px 20px rgba(123,92,255,.3)}
+  .game-card.void .gc-cta:hover{transform:translateY(-1px);box-shadow:0 10px 26px rgba(123,92,255,.4)}
+
+  /* ---- how it works ---- */
+  .how{background:var(--bg-1);border-top:1px solid var(--line-soft);border-bottom:1px solid var(--line-soft)}
+  .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+  .step{background:var(--card);border:1px solid var(--line-soft);border-radius:14px;padding:24px}
+  .step .n{font-family:var(--font-mono);font-size:.72rem;color:var(--teal);letter-spacing:.12em;margin-bottom:10px}
+  .step h4{font-family:var(--font-display);font-size:1.05rem;font-weight:600;margin-bottom:8px}
+  .step p{font-size:.9rem;color:var(--ink-dim)}
+
+  footer{border-top:1px solid var(--line-soft);padding:36px 0;color:var(--ink-faint);font-size:.85rem}
+  .foot{display:flex;gap:16px;flex-wrap:wrap;align-items:center}
+  .foot a{color:var(--ink-dim)} .foot a:hover{color:var(--accent)}
+  .foot .sp{margin-left:auto;font-family:var(--font-mono);font-size:.74rem}
+
+  @media (max-width:860px){
+    .game-card{grid-template-columns:1fr}
+    .gc-art{min-height:220px}
+    .steps{grid-template-columns:1fr}
+    .stat{min-width:45%}
+  }
 </style>
 </head>
 <body>
+
 <div class="topline"><div class="wrap">
   <a class="home" href="../">← lab4t.xyz</a>
-  <span class="sp">gameslop</span>
+  <span class="sp">gameslop · the arcade</span>
 </div></div>
 
 <div class="hero">
   <div class="wrap">
-    <div class="kicker">gameslop</div>
-    <h1>Games built with AI.<br>Open and play.</h1>
-    <p class="lede">Single-file browser games — made in the lab, often with the kids, usually with
-    an AI harness doing the heavy lifting. No installs, no accounts, no frills: click a game and
-    it runs. Everything here is one HTML file.</p>
+    <div class="hero-inner">
+      <span class="eyebrow"><span class="dot"></span> single-file games · no installs · no accounts</span>
+      <h1>The <span class="grad">Gameslop</span> arcade</h1>
+      <p class="lede">Browser games built in the lab — often with the kids, usually with an AI
+      harness doing the heavy lifting. Every game is <strong>one HTML file</strong>: click,
+      play, done. Nothing to install, nothing to sign into, nothing to trust but the fun.</p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="#sleigher">▶ Play Sleigher</a>
+        <a class="btn btn-ghost" href="#void-runner">▶ Play Void Runner</a>
+      </div>
+    </div>
   </div>
 </div>
 
-<section>
+<div class="stats">
   <div class="wrap">
-    <div class="grid">
+    <div class="stat"><div class="v">2</div><div class="l">games shipped</div></div>
+    <div class="stat"><div class="v">1</div><div class="l">file each</div></div>
+    <div class="stat"><div class="v">0</div><div class="l">installs</div></div>
+    <div class="stat"><div class="v">0</div><div class="l">accounts</div></div>
+  </div>
+</div>
 
-  <a class="game-card" href="sleigher/" style="--card-accent:#ffd23d">
-    <div class="gc-top"><span class="gc-badge">FLIGHT · DELIVERY</span></div>
-    <h3>Sleigher</h3>
-    <p class="gc-sub">Reign in Snow</p>
-    <p>Fly the sleigh, time the release, drop gifts down chimneys — and dodge the air traffic.
-    Levels escalate from backyard cones to head-on jumbo jets.</p>
-    <span class="gc-cta">Play in browser →</span>
-  </a>
-  <a class="game-card" href="void-runner/" style="--card-accent:#7b5cff">
-    <div class="gc-top"><span class="gc-badge">PHYSICS · RUNNER</span></div>
-    <h3>Void Runner</h3>
-    <p class="gc-sub">Outrun the collapse</p>
-    <p>A quantum-physics runner where the world behind you simply ceases to exist. Drive, hop,
-    and survive — the collapse does not wait.</p>
-    <span class="gc-cta">Play in browser →</span>
-  </a>
+<section id="games">
+  <div class="wrap">
+    <div class="kicker">now playing</div>
+    <h2>Pick your poison</h2>
 
+    <!-- SLEIGHER -->
+    <a class="game-card sleigher" id="sleigher" href="sleigher/">
+      <div class="gc-art">
+        <img src="assets/sleigher-title.png" alt="Sleigher title screen — the sleigh-and-reindeer logo over a snowy night town">
+        <div class="play-overlay"><span class="play-pill">▶ PLAY NOW</span></div>
+      </div>
+      <div class="gc-body">
+        <span class="gc-badge">Flight · Delivery · Arcade</span>
+        <h3>Sleigher</h3>
+        <div class="gc-sub">REIGN IN SNOW</div>
+        <p class="desc">Fly the sleigh, time the release, drop gifts down chimneys — and dodge
+        the air traffic. The FAA does not have a copy of your flight plan.</p>
+        <ul class="gc-feats">
+          <li>Delivered +5% · missed −8% · never delivered −4% — accuracy is the whole game</li>
+          <li>Chimneys, rooftops, back yards — and charter planes, jumbo jets, news helicopters</li>
+          <li>Levels escalate from backyard cones to head-on cargo jumbos</li>
+          <li>New pilots: the Training School tutorial has you covered</li>
+        </ul>
+        <span class="gc-cta">▶ Play in browser</span>
+      </div>
+    </a>
+
+    <!-- VOID RUNNER -->
+    <a class="game-card void" id="void-runner" href="void-runner/">
+      <div class="gc-art">
+        <img src="assets/void-runner-title.png" alt="Void Runner gameplay — the buggy with its headlight cone, fleeing the collapse wave">
+        <div class="play-overlay"><span class="play-pill">▶ PLAY NOW</span></div>
+      </div>
+      <div class="gc-body">
+        <span class="gc-badge">Physics · Runner · Survival</span>
+        <h3>Void Runner</h3>
+        <div class="gc-sub">OUTRUN THE COLLAPSE</div>
+        <p class="desc">A runner with a physics engine that takes quantum mechanics personally.
+        The world behind you is simply <em>gone</em>. Keep ahead — the collapse does not wait.</p>
+        <ul class="gc-feats">
+          <li>Heisenberg throttle: wide open makes your position uncertain</li>
+          <li>Zeno braking: slow driving keeps spans observed — and frozen solid</li>
+          <li>45 seconds of terrain, waves, and suspension physics per level</li>
+          <li>Distance from the wave is your score. There is no other metric.</li>
+        </ul>
+        <span class="gc-cta">▶ Play in browser</span>
+      </div>
+    </a>
+  </div>
+</section>
+
+<section class="how">
+  <div class="wrap">
+    <div class="kicker">how it works</div>
+    <h2 style="margin-bottom:30px">One file. That's the whole trick.</h2>
+    <div class="steps">
+      <div class="step"><div class="n">01</div><h4>Built in the lab</h4><p>Every game starts as an idea — usually with the kids, usually with an AI harness writing the bulk of the code while a human directs.</p></div>
+      <div class="step"><div class="n">02</div><h4>Single-file HTML</h4><p>No build step, no assets directory, no server. The entire game — art, physics, sound — ships as one .html file you can open anywhere.</p></div>
+      <div class="step"><div class="n">03</div><h4>Click and play</h4><p>No install, no account, no tracking. The game runs entirely in your browser. Close the tab and it's gone.</p></div>
     </div>
   </div>
 </section>
 
-<footer><div class="wrap">
-  Gameslop — part of <a href="../" style="color:var(--ink-dim)">lab4t.xyz</a>. Every game is a single HTML file; source at github.com/lindblombr/gameslop.
-</div></footer>
+<footer>
+  <div class="wrap foot">
+    <span>Gameslop — part of <a href="../">lab4t.xyz</a>.</span>
+    <span class="sp">source: <a href="https://github.com/lindblombr/gameslop">github.com/lindblombr/gameslop</a></span>
+  </div>
+</footer>
+
 </body>
 </html>

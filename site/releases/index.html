@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gameslop — Releases</title>
+<meta name="description" content="Gameslop release history — features, enhancements, bug fixes, and security fixes.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {{
+    --bg-0:#0B1220; --bg-1:#101B30; --card:#131F36; --line:#22304A; --line-soft:#1B2740;
+    --ink:#E9EFF5; --ink-dim:#A7B6C6; --ink-faint:#6E8093;
+    --accent:#FFD23D; --accent-hi:#FFE66D;
+  }}
+  *{{box-sizing:border-box;margin:0;padding:0}}
+  body{{background:var(--bg-0);color:var(--ink);font-family:'Space Grotesk',system-ui,sans-serif;line-height:1.55}}
+  .mono{{font-family:'JetBrains Mono',monospace}}
+  .wrap{{max-width:880px;margin:0 auto;padding:0 24px}}
+  .topline{{border-bottom:1px solid var(--line-soft);padding:12px 0;font-size:.85rem}}
+  .topline .wrap{{display:flex;justify-content:space-between;align-items:center}}
+  .topline a{{color:var(--ink-dim);text-decoration:none}}
+  .topline a:hover{{color:var(--ink)}}
+  .topline .sp{{color:var(--ink-faint);font-family:'JetBrains Mono',monospace;font-size:.78rem;letter-spacing:.08em;text-transform:uppercase}}
+  header{{padding:56px 0 28px}}
+  h1{{font-size:2.1rem;font-weight:700;letter-spacing:-.01em}}
+  h1 .accent{{color:var(--accent)}}
+  .sub{{color:var(--ink-dim);margin-top:10px;max-width:60ch}}
+  .legend{{display:flex;gap:10px;flex-wrap:wrap;margin:22px 0 8px}}
+  .pill{{font-family:'JetBrains Mono',monospace;font-size:.68rem;letter-spacing:.08em;text-transform:uppercase;
+         padding:4px 10px;border-radius:999px;border:1px solid}}
+  .pill.feature{{color:#7FE3B0;border-color:#2C5C46;background:#12271E}}
+  .pill.enhancement{{color:#8FC7FF;border-color:#2C4A66;background:#101E2E}}
+  .pill.bugfix{{color:#FFD28F;border-color:#66512C;background:#2A2110}}
+  .pill.security{{color:#FF9E9E;border-color:#66302C;background:#2E1412}}
+  section{{padding:26px 0;border-top:1px solid var(--line-soft)}}
+  section h2{{font-size:1.25rem;font-weight:700;display:flex;align-items:center;gap:10px}}
+  .rel{{margin-top:22px}}
+  .rel-date{{font-family:'JetBrains Mono',monospace;font-size:.75rem;color:var(--ink-faint);letter-spacing:.06em}}
+  .rel h3{{font-size:1.02rem;font-weight:600;margin:4px 0 8px}}
+  ul{{list-style:none}}
+  li{{padding:7px 0 7px 18px;position:relative;color:var(--ink-dim);border-bottom:1px dashed var(--line-soft);font-size:.95rem}}
+  li:last-child{{border-bottom:none}}
+  li::before{{content:"—";position:absolute;left:0;color:var(--accent)}}
+  li b{{color:var(--ink);font-weight:600}}
+  footer{{border-top:1px solid var(--line-soft);padding:30px 0;color:var(--ink-faint);font-size:.85rem;margin-top:30px}}
+  footer a{{color:var(--ink-dim)}}
+</style>
+</head>
+<body>
+<div class="topline"><div class="wrap">
+  <a href="../">← Gameslop arcade</a>
+  <span class="sp">Gameslop · releases</span>
+</div></div>
+
+<div class="wrap">
+<header>
+  <h1>Gameslop <span class="accent">releases</span></h1>
+  <p class="sub">Every notable change, broken down by category — newest first. Grounded in real commits; no invented version numbers.</p>
+  <div class="legend">
+    <span class="pill feature">Feature</span>
+    <span class="pill enhancement">Enhancement</span>
+    <span class="pill bugfix">Bug Fix</span>
+    <span class="pill security">Security Fix</span>
+  </div>
+</header>
+
+<section>
+  <h2><span class="pill feature">Feature</span></h2>
+  <div class="rel">
+    <div class="rel-date">2026-11-28</div>
+    <h3>Two games ship</h3>
+    <ul>
+      <li><b>Sleigher — Reign in Snow:</b> fly the sleigh, time the gift drops down chimneys, dodge air traffic; levels escalate from backyard cones to head-on jumbo jets.</li>
+      <li><b>Void Runner — outrun the collapse:</b> a physics runner where the world behind you ceases to exist; survive 45 seconds against a chasing collapse.</li>
+      <li>Both are single-file HTML games — no installs, no accounts.</li>
+    </ul>
+  </div>
+  <div class="rel">
+    <div class="rel-date">2026-12-06</div>
+    <h3>Arcade portal</h3>
+    <ul>
+      <li>Hub with real game art (title-screen + gameplay captures), per-game landing pages embedding the actual game, stats strip, and how-it-works.</li>
+    </ul>
+  </div>
+</section>
+<section>
+  <h2><span class="pill enhancement">Enhancement</span></h2>
+  <div class="rel">
+    <div class="rel-date">2026-11-28 → 29</div>
+    <h3>Playability &amp; mobile</h3>
+    <ul>
+      <li>Mobile device controls, fullscreen support, and app-library/home-screen instructions.</li>
+      <li>Sleigher tutorial (Training School), wanted-Santa police chase for house damage, denser air + ground traffic, 2x/3x drop confusion fixed.</li>
+    </ul>
+  </div>
+</section>
+<section>
+  <h2><span class="pill bugfix">Bug Fix</span></h2>
+  <div class="rel">
+    <div class="rel-date">2026-11-28</div>
+    <h3>Early polish</h3>
+    <ul>
+      <li>Drop-release confusion at 2x/3x speeds resolved.</li>
+    </ul>
+  </div>
+</section>
+</div>
+
+<footer><div class="wrap">
+  Gameslop — part of <a href="../">lab4t.xyz</a>. Release history maintained by the agents that build it.
+</div></footer>
+</body>
+</html>

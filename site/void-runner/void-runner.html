@@ -1,0 +1,1398 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VOID RUNNER — outrun the collapse</title>
+<style>
+  :root{ --accent:#7b5cff; --danger:#ff5a4a; --ok:#59d96c; }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  html,body{width:100%;height:100%;overflow:hidden;background:#0b0d16;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#e8e9f2;}
+  #game{position:relative;width:100%;height:100%;min-height:380px;}
+  canvas{position:absolute;inset:0;width:100%;height:100%;display:block;}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;}
+  #hud{position:absolute;inset:0;pointer-events:none;user-select:none;}
+  #timer{position:absolute;top:14px;left:50%;transform:translateX(-50%);font-size:44px;font-weight:700;letter-spacing:2px;text-shadow:0 2px 12px rgba(0,0,0,.7);}
+  #timer .lbl{display:block;font-size:10px;letter-spacing:4px;color:#9aa0c0;text-align:center;font-weight:600;}
+  #lvl{position:absolute;top:16px;left:18px;font-size:14px;font-weight:600;text-shadow:0 1px 6px rgba(0,0,0,.7);}
+  #lvl .best{display:block;font-size:11px;color:#9aa0c0;font-weight:500;}
+  #spdz{position:absolute;top:16px;right:86px;font-size:16px;font-weight:600;text-shadow:0 1px 6px rgba(0,0,0,.7);text-align:right;}
+  #spdz .lbl{font-size:9px;letter-spacing:2px;color:#9aa0c0;}
+  #btns{position:absolute;top:12px;right:14px;display:flex;gap:6px;pointer-events:auto;}
+  #btns button{background:rgba(20,22,40,.7);border:1px solid #3a3f66;color:#cfd3ee;border-radius:8px;font-size:15px;width:34px;height:30px;cursor:pointer;}
+  #btns button:hover{border-color:var(--accent);}
+  #voidbar-wrap{position:absolute;bottom:14px;left:50%;transform:translateX(-50%);width:min(360px,60%);}
+  #voidbar-wrap .lbl{font-size:9px;letter-spacing:3px;color:#9aa0c0;text-align:center;margin-bottom:7px;}
+  #voidbar{height:8px;border-radius:5px;background:#22263e;border:1px solid #3a3f66;overflow:hidden;}
+  #voidbar i{display:block;height:100%;width:50%;background:var(--ok);transition:width .12s linear, background .3s;}
+  #center{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(6,7,14,.55);backdrop-filter:blur(3px);}
+  #center.hidden{display:none;}
+  #panel{max-width:520px;width:92%;background:rgba(14,16,30,.92);border:1px solid #3a3f66;border-radius:16px;padding:28px 30px;text-align:center;box-shadow:0 18px 60px rgba(0,0,0,.6);}
+  #panel h1{font-size:34px;letter-spacing:6px;margin-bottom:4px;background:linear-gradient(90deg,#b9a8ff,#7b5cff,#4dd);-webkit-background-clip:text;background-clip:text;color:transparent;}
+  #panel h2{font-size:24px;letter-spacing:2px;margin-bottom:6px;}
+  #panel .sub{color:#9aa0c0;font-size:13px;margin-bottom:16px;}
+  #panel .stats{font-size:14px;color:#cfd3ee;margin-bottom:14px;}
+  #panel .keys{font-size:13px;color:#9aa0c0;text-align:left;display:inline-block;margin-bottom:18px;line-height:1.9;}
+  #panel .keys b{color:#e8e9f2;display:inline-block;min-width:118px;}
+  #lvls{display:flex;gap:6px;justify-content:center;flex-wrap:wrap;margin-bottom:16px;}
+  #lvls button{width:38px;height:34px;border-radius:8px;border:1px solid #3a3f66;background:#191c33;color:#cfd3ee;font-weight:700;cursor:pointer;}
+  #lvls button:hover{border-color:var(--accent);}
+  #lvls button.locked{opacity:.3;cursor:default;}
+  #lvls button.cur{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent);}
+  #bigbtn{background:var(--accent);color:#fff;border:0;border-radius:10px;padding:11px 34px;font-size:16px;font-weight:700;letter-spacing:1px;cursor:pointer;}
+  #bigbtn:hover{filter:brightness(1.15);}
+  #bigbtn.retry{background:#39406e;}
+  .fail h2{color:var(--danger);}
+  .win h2{color:var(--ok);}
+</style>
+</head>
+<body>
+<div id="game">
+  <canvas id="cv"></canvas>
+  <div id="hud">
+    <div id="lvl" class="mono">LEVEL 1<span class="best">BEST: LEVEL 1</span></div>
+    <div id="timer" class="mono"><span class="lbl">SURVIVE</span>45.0</div>
+    <div id="spdz" class="mono"><span class="lbl">SPEED</span><span id="spd">0</span> km/h</div>
+    <div id="btns">
+      <button id="bmute" title="Sound (M)">🔊</button>
+      <button id="brestart" title="Restart (R)">↺</button>
+    </div>
+    <div id="voidbar-wrap"><div class="lbl">DISTANCE FROM THE WAVE</div><div id="voidbar"><i></i></div></div>
+  </div>
+  <div id="center"><div id="panel"></div></div>
+</div>
+<script>
+'use strict';
+/* ============================================================
+   VOID RUNNER — survive the collapse. 45s per level.
+   Custom 2D vehicle physics: chassis rigid body + 2 wheels on
+   spring/damper suspension, ground impulses, air control.
+   ============================================================ */
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+let DPR=1, VW=960, VH=600;
+function resize(){
+  DPR = Math.min(devicePixelRatio||1, 2);
+  const r = cv.parentElement.getBoundingClientRect();
+  VW = Math.max(320, r.width|0); VH = Math.max(320, r.height|0);
+  cv.width = VW*DPR; cv.height = VH*DPR;
+}
+addEventListener('resize', resize); resize();
+
+/* ---------- helpers ---------- */
+const clamp=(v,a,b)=>v<a?a:v>b?b:v;
+const lerp=(a,b,t)=>a+(b-a)*t;
+const rnd=(a=1,b)=>b===undefined?Math.random()*a:a+Math.random()*(b-a);
+function smoothNoise(x){ return Math.sin(x*0.013)*0.55 + Math.sin(x*0.031+2.1)*0.3 + Math.sin(x*0.0071+5.4)*0.5; }
+
+/* ---------- physics constants ---------- */
+const G=1300, GTU=1250, GTD=520, M=9, I=16000, WM=1.4;
+const K=2300, CD=205, KLAT=900, CLAT=60;
+const L0=38, UMIN=15, UMAX=57, WR=34;   // bigger rubber; WR>=33 keeps the chassis clear of the ground (WR=30 chassis rested IN it)
+const AX=48, AY=6, HW=62, HH=20;             // chassis half box / anchors
+const DRIVE=16500, VTOP=760, BRAKE=17000, REVERSE=6000;
+const AIR_T=2.8, GND_T=1.6;
+const STEP=10, BASE_Y=430;
+const LEVEL_TIME=45;
+
+/* ---------- world ---------- */
+const W = {
+  level:1, state:'menu',           // menu | running | dead | clear | paused
+  car:{x:0,y:0,a:0,vx:0,vy:0,w:0,crashT:0},
+  wheels:[], rocks:[], mud:[], pits:[],
+  heights:[], lastGenX:0, nextF:1000,
+  collapseX:0, collapseBase:250, time:0, timeLeft:LEVEL_TIME,
+  reason:'', dist:0, scale:1, rough:0,
+  spans:[], qon:true, jit:0, prevJit:0, thrSm:0, proxQ:0, sig:0, nextQX:0, qToast:1,
+  boostT:0, flux:0, carAlpha:1, cohereT:0, nextMorph:5, morphFlash:-9,
+  parts:[], eaten:{},
+};
+let best = parseInt(localStorage.getItem('vr_best')||'1',10);
+let unlocked = parseInt(localStorage.getItem('vr_unlocked')||'1',10);
+
+/* ---------- terrain ---------- */
+function baseAt(x){ return BASE_Y + 26*Math.sin(x*0.0016) + 16*Math.sin(x*0.0007+2) + 8*Math.sin(x*0.00037+4); }
+function extendTerrain(xEnd){
+  // push samples with a margin past xEnd so features that start before xEnd
+  // can paint their entire span (shapes never get clipped mid-slope)
+  while(W.lastGenX < xEnd + 1800){
+    const x = W.lastGenX;
+    W.heights.push(baseAt(x) + W.rough*5*smoothNoise(x));
+    W.lastGenX += STEP;
+  }
+  while(W.nextF < xEnd){ genFeature(W.nextF); }
+  while(W.nextQX < xEnd + 1200){        // superposed terrain — reality hasn't decided here yet
+    const len=150+rnd(140);
+    W.spans.push({x0:W.nextQX, x1:W.nextQX+len, a:16+rnd(12), F:7+rnd(5), ph:rnd(6.283), obs:0, state:'super'});
+    W.nextQX += len + 900 + rnd(700);
+  }
+  W.fxEnd = Math.max(W.fxEnd||0, xEnd);
+}
+function idxAt(x){ return Math.floor(x/STEP); }
+function isPit(x){ if(x<=W.collapseX) return true; for(const p of W.pits){ if(x>=p[0]&&x<=p[1]) return true; if(p[0]>x) break; }
+  if(W.qon){ for(const sp of W.spans){ if(sp.state==='void'&&x>=sp.x0&&x<=sp.x1) return true; if(sp.x0>x) break; } }
+  return false; }
+function qSpanAt(x){ if(!W.qon) return null; for(const sp of W.spans){ if(x>=sp.x0&&x<=sp.x1) return sp; if(sp.x0>x) break; } return null; }
+function qOffset(x){           // decoherence wave: unobserved ground ripples between states
+  if(!W.qon) return 0;
+  const sp=qSpanAt(x); if(!sp || sp.state==='void') return 0;
+  const k=Math.pow(1-sp.obs, 1.6);      // watching flattens the swell fast; frozen solid stays flat
+  return sp.a*0.5*k*(Math.sin(x*0.045 + W.time*sp.F + sp.ph) + Math.sin(x*0.115 + W.time*sp.F*1.7 + sp.ph*2.3))*0.5;
+}
+function groundAtX(x){
+  if(x < 0) x = 0;
+  if(x <= W.collapseX) return null;
+  const need = idxAt(x)+2;
+  if(need >= W.heights.length || x+400 > (W.fxEnd||0)) extendTerrain(x + 400);
+  if(isPit(x)) return null;
+  const i=idxAt(x), f=(x - i*STEP)/STEP;
+  return lerp(W.heights[i], W.heights[i+1]!==undefined?W.heights[i+1]:W.heights[i], f) + qOffset(x);
+}
+function groundOrDeep(x){ const g=groundAtX(x); return g===null? 99999 : g; }
+function slopeAt(x){
+  if(isPit(x)) return 0;
+  const g1=groundOrDeep(x-6), g2=groundOrDeep(x+6);
+  if(g1>9000||g2>9000) return 0;
+  return (g2-g1)/12;
+}
+function surfaceAt(x){ for(const m of W.mud){ if(x>=m[0]&&x<=m[1]) return 'mud'; } return 'dirt'; }
+function addShape(x0,x1,fn){
+  // zones are quantized to the sample grid: [floor(x0/STEP), floor(x1/STEP))
+  // so adjacent shapes can never both write the same sample
+  let i=Math.max(0,Math.floor(x0/STEP)), end=Math.floor(x1/STEP);
+  for(; i<end && i<W.heights.length; i++){
+    const x=i*STEP; const t=clamp((x-x0)/(x1-x0),0,1);
+    W.heights[i]+=fn(t);
+  }
+}
+function genFeature(x){
+  const lvl=W.level; W.scale = Math.min(2.0, 1+0.13*(lvl-1));
+  const kinds=[];
+  const push=(k,n)=>{ for(let i=0;i<n;i++)kinds.push(k); };
+  push('flat', Math.max(1, 4-lvl*0.4)); push('hill',6); push('valley',4); push('bumps',3);
+  push('mud',3); push('ramp',6); push('rocks',3); if(lvl>=2) push('pit',2+lvl);
+  const kind = kinds[(Math.random()*kinds.length)|0];
+  (W.featLog=W.featLog||[]).push({kind, x0:Math.round(x)});
+  let end = x;
+  if(kind==='hill'){
+    const len=rnd(420,640), amp=Math.min(rnd(55,120)*W.scale, 0.12*len); // max grade ~21°, climbable but slow
+    addShape(x,x+len,t=> -amp*Math.sin(Math.PI*t));
+    end=x+len;
+  } else if(kind==='valley'){
+    const dep=Math.min(rnd(85,140)*W.scale, 150);
+    const len=Math.max(480, dep*8.0);   // walls ~25° max — you climb out, slowly
+    addShape(x,x+len,t=> dep*Math.sin(Math.PI*t));
+    if(lvl>=2 && Math.random()<0.6){ W.mud.push([x+len*0.42, x+len*0.58]); }
+    end=x+len;
+  } else if(kind==='bumps'){
+    const n=2+((lvl/3)|0)+(rnd(2)|0), sp=160;
+    for(let i=0;i<n;i++){
+      const cx=x+60+i*sp, hb=rnd(20,30)*W.scale, hw=rnd(26,34);
+      addShape(cx-hw,cx+hw,t=> -hb*Math.cos(Math.PI*(t-0.5))*0.5 - hb*0.0);
+      // cos over the bump: t0->0  cos(-pi/2)=0 ... t.5->cos0=1 -> -hb
+    }
+    end=x+sp*n+40;
+  } else if(kind==='mud'){
+    const len=rnd(160,260);
+    addShape(x,x+len,t=> 8*Math.sin(Math.PI*t));
+    W.mud.push([x,x+len]); end=x+len;
+  } else if(kind==='ramp'){
+    const len=rnd(180,260), rise=Math.min(rnd(130,205)*W.scale, 0.62*len);
+    W.featLog[W.featLog.length-1].p={len:Math.round(len),rise:Math.round(rise)};
+    addShape(x,x+len,t=> -rise*Math.pow(t,1.4));
+    const lip=x+len;
+    addShape(lip-72,lip+4,t=> -28*Math.pow(t,2.2));          // crest kick: converts speed to loft
+    addShape(lip,lip+90,t=> -(rise+28));                     // short crest
+    addShape(lip+90,lip+420,t=> -(rise+28)*(1-Math.sin(Math.PI*t*0.5))); // back down, climbable grade
+    end=lip+420;
+  } else if(kind==='rocks'){
+    const n=Math.min(6, 1+lvl+(rnd(2)|0));
+    for(let i=0;i<n;i++){
+      const rx=x+30+rnd(0,240), r=rnd(15,14+W.scale*16);
+      const NV=8+(rnd(2)|0), pk=[];
+      for(let k=0;k<NV;k++) pk.push([k/NV*Math.PI*2, 1+rnd(0.62)-0.31]);  // angular silhouette, not a soft circle
+      W.rocks.push({x:rx, r, vx:0, ph:rnd(6.28), ph2:rnd(6.28), pk,
+                    qa:1, qT:rnd(2.2,6), qState:0});
+    }
+    end=x+300;
+  } else if(kind==='pit'){
+    if(x<2600){   // no pits right at the start — convert to a jump ramp
+      const len=rnd(210,290), rise=Math.min(rnd(70,110)*W.scale, 0.4*len);
+      addShape(x,x+len,t=> -rise*Math.pow(t,1.4));
+      W.featLog[W.featLog.length-1].kind='ramp'; end=x+len+450;
+    } else {
+    const gap=Math.min(300, 115+rnd(55)+lvl*8), rl=rnd(220,280), rise=Math.min(rnd(80,120)*W.scale, 0.42*rl);
+    const px=x+rl+30;
+    addShape(x,px,t=> -rise*Math.pow(t,1.4));       // launch ramp up to the pit lip
+    W.pits.push([px, px+gap]);
+    end=px+gap+rnd(220,320);
+    }
+  } else {
+    end=x+rnd(300,520);
+  }
+  W.nextF = end + rnd(420,760)*Math.max(0.55, 1-0.06*lvl);
+}
+function erOf(rk){ const rot=rk.rot||0;
+  return rk.r*(1+0.17*Math.sin(3*rot+(rk.ph||0))+0.12*Math.sin(5*rot+(rk.ph2||0))); }
+function rockY(rk){ return groundOrDeep(rk.x) - erOf(rk)*0.55 + (rk.dy||0); }
+
+/* ---------- level ---------- */
+function newLevel(lvl){
+  W.level=lvl; W.state='running'; W.time=0; W.timeLeft=LEVEL_TIME; W.reason='';
+  W.heights.length=0; W.lastGenX=0; W.rocks=[]; W.mud=[]; W.pits=[]; W.parts=[]; W.eaten={}; W.featLog=[]; W.fxEnd=0;
+  W.nextF=1000; W.rough=Math.min(1.6,0.25+0.18*(lvl-1));
+  W.spans=[]; W.jit=0; W.prevJit=0; W.thrSm=0; W.proxQ=0; W.sig=0; W.nextQX=2700+rnd(700); W.qon=true; W.qToast=1;
+  W.boostT=0; W.flux=0; W.carAlpha=1; W.cohereT=0; W.nextMorph=4.5+rnd(3); W.morphFlash=-9;
+  W.collapseBase=Math.min(850, 465+30*(lvl-1));   // backed off — air-time costs speed and that was unfair
+  extendTerrain(4200);
+  W.collapseX=-520; W.collapseShown=-9999;
+  const c=W.car;
+  c.x=300; c.y=groundOrDeep(300)-120; c.a=0; c.vx=0; c.vy=0; c.w=0; c.crashT=0;
+  W.wheels=[
+    mkWheel(-AX), mkWheel(AX),
+  ];
+  W.dist=0;
+  camX=c.x-VW*0.32; camY=c.y-60;
+  setTimeout(hideCenter, 0);
+  updHud();
+}
+function mkWheel(ax){
+  const c=W.car;
+  return {ax, x:c.x+ax, y:c.y+AY+L0, vx:0, vy:0, spin:0, grounded:false, slip:0, vt:0, surf:'dirt', tx:1, ty:0};
+}
+
+/* ---------- input ---------- */
+const keys={left:false,right:false};
+addEventListener('keydown',e=>{
+  if(e.code==='ArrowRight'||e.code==='KeyD'||e.code==='ArrowUp'||e.code==='KeyW'){keys.right=true;e.preventDefault();}
+  if(e.code==='Period'||e.code==='Slash'||e.code==='NumpadDecimal') keys.boost=true;
+  if(e.code==='ArrowLeft'||e.code==='KeyA'||e.code==='ArrowDown'||e.code==='KeyS'){keys.left=true;e.preventDefault();}
+  if(e.code==='KeyR') doRestart();
+  if(e.code==='KeyM') toggleMute();
+  if(e.code==='KeyP'&&W.state!=='menu') togglePause();
+  if(e.code==='Enter'&&W.state==='menu') startGame(1);
+  initAudio();
+});
+addEventListener('keyup',e=>{
+  if(e.code==='ArrowRight'||e.code==='KeyD'||e.code==='ArrowUp'||e.code==='KeyW') keys.right=false;
+  if(e.code==='Period'||e.code==='Slash'||e.code==='NumpadDecimal') keys.boost=false;
+  if(e.code==='ArrowLeft'||e.code==='KeyA'||e.code==='ArrowDown'||e.code==='KeyS') keys.left=false;
+});
+function doRestart(){ if(W.state==='running'||W.state==='dead'||W.state==='clear'||W.state==='paused') newLevel(W.level); }
+function togglePause(){
+  if(W.state==='running'){W.state='paused'; showPanel(`<h2>PAUSED</h2><div class="sub">P to resume</div>`);}
+  else if(W.state==='paused'){W.state='running'; hideCenter();}
+}
+
+/* ---------- physics step ---------- */
+function wheelAnchor(wl){
+  const c=W.car, ca=Math.cos(c.a), sa=Math.sin(c.a);
+  return {x:c.x + wl.ax*ca - AY*sa, y:c.y + wl.ax*sa + AY*ca, dx:-sa, dy:ca};
+}
+function step(h){
+  if(W.state==='cohering'){ cohereTick(h); return; }
+  if(W.state!=='running') return;
+  W.time+=h; W.timeLeft-=h;
+  if(W.timeLeft<=0){ winLevel(); return; }
+  const c=W.car;
+  extendTerrain(c.x+VW*2.5);
+
+  // throttle
+  let throttle=0;
+  if(keys.right) throttle=keys.boost?1:0.55;     // default = coherence cruise; '.' = full throttle
+  else if(keys.left) throttle=(c.vx>80?-2:-1);   // brake : reverse
+
+  // coherence flux: full throttle is +27% power but the wavefront phase disagrees with it.
+  // 8 cumulative seconds of boost starts cohering the rig into pure energy; easing off heals.
+  if(keys.boost && throttle>0.5) W.boostT+=h; else W.boostT=Math.max(0, W.boostT-h*1.7);
+  W.flux = clamp(W.boostT/8, 0, 1);
+  if(W.flux>=1){ cohereDie('COHERED INTO PURE ENERGY'); return; }
+
+  // ---- QUANTUM PROTOTYPE ----
+  // Heisenberg: a definite (wide-open) throttle makes POSITION uncertain.
+  W.thrSm += (clamp(Math.abs(throttle),0,1) - W.thrSm)*Math.min(1,6*h);
+  if(W.qon){
+    W.proxQ = clamp(1 - (c.x - W.collapseX)/1000, 0, 1);
+    W.sig = 24*clamp((W.thrSm-0.52)/0.48, 0, 1)*(0.35+0.65*W.proxQ);   // only full throttle blurs
+    const th=2.5, sw=W.sig*Math.sqrt(2*th);        // OU process: stationary std == sig
+    const u1=Math.max(Math.random(),1e-9), u2=Math.random();
+    const g=Math.sqrt(-2*Math.log(u1))*Math.cos(6.283*u2);
+    W.jit = clamp(W.jit - W.jit*th*h + sw*Math.sqrt(h)*g, -36, 36);
+    c.x += W.jit - W.prevJit;                      // hop within the probability cloud
+    W.prevJit = W.jit;
+    // Zeno: a watched world can't change. Slow driving keeps spans observed -> frozen solid.
+    for(const sp of W.spans){
+      if(sp.state!=='super') continue;
+      if(sp.x1 < c.x-260) continue;
+      const inBeam = sp.x1 > c.x-60 && sp.x0 < c.x+640;
+      if(inBeam){
+        // hard speed gate: braking locks in ~1s, cruise barely makes it, boost cannot lock at all
+        const slowK = clamp(1.35 - Math.abs(c.vx)/560, 0.18, 1.35);
+        sp.obs = clamp(sp.obs + slowK*h*1.25, 0, 1);
+        if(sp.obs>=1){ sp.state='solid'; sfxClack();
+          const gy=Math.min(groundOrDeep(sp.x0), groundOrDeep(sp.x1));
+          if(gy<9000) for(let i=0;i<8;i++) W.parts.push({x:sp.x0+rnd(sp.x1-sp.x0),y:gy-rnd(6,34),vx:rnd(-24,24),vy:rnd(-80,-15),life:rnd(0.5,1.1),t:0,size:rnd(2,4),c:'dust'});
+          continue;
+        }
+      } else sp.obs = Math.max(0, sp.obs - 0.22*h);
+      // you step up to an unwatched span and reality must commit (~0.5s reaction window):
+      // 62% solid ground, 25% cavern, 13% launch ramp. Observation skips the gamble: always solid.
+      if(c.x > sp.x0-260){
+        const r=Math.random();
+        if(r<0.62){ sp.state='solid'; }
+        else if(r<0.87){ sp.state='void'; }
+        else { sp.state='solid';
+               addShape(sp.x0, sp.x1, t=> -160*Math.pow(t,1.5)); }  // quantum boost ramp
+        sp.obs=1;                                  // decided matter doesn't ripple
+        sfxClack();
+      }
+    }
+  }
+
+  // gravity
+  c.vy += (c.vy<0?GTU:GTD)*h;
+  // sticky grounded: a wheel counts as grounded for 0.12s after last contact
+  // (raw contact flaps at 240Hz while resting/bouncing, which would chop the throttle)
+  for(const wl of W.wheels) wl.gt=Math.max(0,(wl.gt||0)-h);
+  const grounded = W.wheels.some(w=>w.gt>0);
+  // guard: wheel escaping chassis (deep penetration under terrain) -> hard reset below
+  const A0=wheelAnchor(W.wheels[0]), A1=wheelAnchor(W.wheels[1]);
+  for(const [wl,A] of [[W.wheels[0],A0],[W.wheels[1],A1]]){
+    if(Math.hypot(wl.x-A.x, wl.y-A.y) > 240){
+      wl.x=A.x+A.dx*L0; wl.y=A.y+A.dy*L0;
+      wl.vx=c.vx - c.w*(A.y-c.y); wl.vy=c.vy + c.w*(A.x-c.x);
+    }
+  }
+  // torque (air control / slight ground assist)
+  // sign convention: positive w = nose-DOWN. Left arrow = pitch nose down (as the HUD says).
+  let rot=0; if(keys.left)rot+=1; if(keys.right)rot-=1;
+  const aWg=Math.atan2(Math.sin(c.a),Math.cos(c.a));
+  if(grounded){
+    c.w *= Math.exp(-3.2*h);
+    if(keys.right && throttle>0) c.w += 1.6*h*(keys.boost?2.4:1);   // throttle grounds the nose; boost stability control fights the extra wheelie torque
+    // attitude springs: a crawler grounds its wheels — one-sided so normal pitch is free
+    if(aWg<-0.18) c.w += (-aWg-0.18)*3.2*h;      // anti-wheelie: nose seeks down past 10 degrees
+    if(aWg> 0.30) c.w -= (aWg-0.30)*1.7*h;       // anti-dive: nose seeks up past 17 degrees
+  }
+  else {
+    // air: keys aim the landing; full throttle pulls the nose up a touch (wheel reaction)
+    let wT = rot*3.2 - (throttle>0?Math.abs(throttle)*1.15:0);  // multi-second airs need strong attitude authority  // boost launches nose-up harder than cruise
+    // once the nose is already high, throttle must not keep lifting it —
+    // long boost-jumps used to stake skyward at -70 deg and bury into pit walls
+    if(aWg<-0.85 && wT<0) wT *= Math.max(0, 1-(-aWg-0.85)*3.5);
+    c.w += (wT - c.w)*Math.min(1, 3.2*h);
+    // semi-active damping: the spring pair is a lightly-damped pitch oscillator,
+    // contact chatter pumps it into flips — bleed it and keep wheels toward the ground
+    let aWrap0=Math.atan2(Math.sin(c.a),Math.cos(c.a));
+    c.w += (-c.w*2.6 - clamp(aWrap0,-1.6,1.6)*3.4)*h;   // stability control: wheels seek ground
+    c.w = clamp(c.w, -1.9, 3.6);   // nose-up spin caps at a wheelie; loops aren't physics here
+  }
+  // pre-touchdown leveling: falling fast toward the ground, auto seek flat (weak — player can override)
+  if(!grounded){
+    const gapP=groundOrDeep(c.x)-c.y;
+    if(gapP>0 && gapP<170 && c.vy>220){
+      const aWp=Math.atan2(Math.sin(c.a),Math.cos(c.a));
+      c.w += (clamp(-aWp*2.6, -2.4, 2.4) - c.w*0.6)*h*2.2;
+    }
+  }
+  // air stabilizer: near the ground with no rotation input, the wheels seek down
+  if(!grounded && rot===0){
+    const gapG=groundOrDeep(c.x)-c.y;
+    if(gapG<190 && gapG>0){
+      let aWrap=Math.atan2(Math.sin(c.a),Math.cos(c.a));   // -pi..pi
+      c.w += -clamp(aWrap,-1.3,1.3)*4.5*h;
+      c.w *= Math.exp(-1.1*h);
+    }
+  }
+  // drive force: 55% to chassis along averaged tangent, 45% to grounded wheels
+  // (ground traction at wheels — how a real car climbs)
+  if(grounded && throttle!==0){
+    let tx=1,ty=0; let any=false;
+    for(const wl of W.wheels) if(wl.grounded||wl.gt>0){ tx+=wl.tx; ty+=wl.ty; any=true; }
+    if(any){ const l=Math.hypot(tx,ty); tx/=l; ty/=l; }
+    let acc = throttle>0 ? DRIVE*(1+0.27*(keys.boost?1:0))*(1-Math.min(1, Math.max(0,(c.vx*tx+c.vy*ty)/(VTOP*(1+0.27*(keys.boost?1:0))))))
+                         : (throttle===-2 ? -BRAKE : -REVERSE);
+    const dm=M+2*WM;
+    c.vx += tx*acc*0.72/dm*h; c.vy += ty*acc*0.72/dm*h;
+    let nG=0; for(const wl of W.wheels) if(wl.grounded||wl.gt>0) nG++;
+    if(any && nG>0) for(const wl of W.wheels) if(wl.grounded||wl.gt>0){
+      const aw = acc*0.28*(30/WR)*dm/(WM*nG)*(keys.boost?0.72:1); // per-wheel accel; 30/WR = F·WR invariant; boost: stability control routes the +27% to TRACTION, not wheelie torque
+      wl.vx += wl.tx*aw*h;
+      wl.vy += wl.ty*aw*h;
+    }
+  }
+  // drag
+  const sp=Math.hypot(c.vx,c.vy);
+  c.vx -= c.vx*0.0022*sp*h; c.vy -= c.vy*0.0022*sp*h;
+  if(grounded){ c.vx*=Math.exp(-0.22*h); }
+
+  // wheels: suspension
+  for(const wl of W.wheels){
+    const A=wheelAnchor(wl);
+    const rx=wl.x-A.x, ry=wl.y-A.y;
+    const along=rx*A.dx+ry*A.dy;
+    const ppx=rx-A.dx*along, ppy=ry-A.dy*along;
+    const rAx=A.x-c.x, rAy=A.y-c.y;
+    const avx=c.vx - c.w*rAy, avy=c.vy + c.w*rAx;
+    const rvx=wl.vx-avx, rvy=wl.vy-avy;
+    const alongV=rvx*A.dx+rvy*A.dy;
+    const fs=clamp(K*(L0-along)-CD*alongV, -9000, 45000);   // soft droop stop / hard bump stop
+    let fx=A.dx*fs - KLAT*ppx - CLAT*(rvx-A.dx*alongV);
+    let fy=A.dy*fs - KLAT*ppy - CLAT*(rvy-A.dy*alongV);
+    fx=clamp(fx,-60000,60000); fy=clamp(fy,-60000,60000);
+    wl.vx += fx/WM*h; wl.vy += fy/WM*h + (wl.vy<0?GTU:GTD)*h;
+    c.vx  += -fx/M*h; c.vy += -fy/M*h; c.w += (rAx*(-fy)-rAy*(-fx))/I*h;
+  }
+  // integrate chassis
+  c.vx=clamp(c.vx,-3200,3200); c.vy=clamp(c.vy,-3200,3200); c.w=clamp(c.w,-30,30);
+  c.x+=c.vx*h; c.y+=c.vy*h; c.a+=c.w*h;
+  // integrate wheels + travel clamp
+  for(const wl of W.wheels){
+    wl.vx=clamp(wl.vx,-2800,2800); wl.vy=clamp(wl.vy,-2800,2800);
+    wl.x+=wl.vx*h; wl.y+=wl.vy*h;
+    const A=wheelAnchor(wl);
+    const rx=wl.x-A.x, ry=wl.y-A.y;
+    const along=rx*A.dx+ry*A.dy;
+    const tgt=clamp(along,UMIN,UMAX);
+    if(tgt!==along){
+      wl.x+=A.dx*(tgt-along); wl.y+=A.dy*(tgt-along);
+      const avx=c.vx - c.w*(A.y-c.y), avy=c.vy + c.w*(A.x-c.x);
+      const alongV=(wl.vx-avx)*A.dx+(wl.vy-avy)*A.dy;
+      if((along<UMIN&&alongV<0)||(along>UMAX&&alongV>0)){ wl.vx-=A.dx*alongV; wl.vy-=A.dy*alongV; }
+    }
+  }
+  // wheel ground contact (2 iters for stability)
+  const wasGnd = W.wheels[0].grounded && W.wheels[1].grounded;
+  const preSlope = slopeAt(c.x+WR);
+  for(const wl of W.wheels) wheelGround(wl,h);
+  for(const wl of W.wheels) wheelGround(wl,h);
+  // launch assist: leaving steep rising terrain at speed converts speed to real loft.
+  // Only on a GENUINE launch (4 airborne frames — not suspension chatter over crests),
+  // never stacked (cooldown + downward-only), else repeated kicks loop the rig.
+  if(!(W.wheels[0].grounded && W.wheels[1].grounded)){
+    W.airFrames = wasGnd ? 1 : (W.airFrames||0)+1;
+    if(W.airFrames===4 && Math.abs(c.vx)>560 && preSlope<-0.30 && c.vy>-60 && W.time-(W.lastLaunch||-9)>0.6){
+      c.vy -= 0.45*Math.abs(c.vx);
+      c.w  = -0.55;
+      W.lastLaunch = W.time;
+      sfxHit && sfxHit(0.25);
+    }
+  } else W.airFrames = 0;
+  // chassis corners vs ground + rocks
+  let roofTouch=false;
+  const ca=Math.cos(c.a), sa=Math.sin(c.a);
+  const pts=[[HW,HH,0],[HW,-HH,1],[-HW,-HH,1],[-HW,HH,0],[0,HH,0],[0,-HH,1]];
+  for(const [lx,ly,isRoof] of pts){
+    const px=c.x+lx*ca-ly*sa, py=c.y+lx*sa+ly*ca;
+    if(!isPit(px)){
+      const g=groundAtX(px);
+      if(g!==null && py>g){
+        const s=slopeAt(px); const inv=1/Math.hypot(1,s);
+        const n={x:s*inv, y:-inv};
+        cornerImpulse(px,py,n,g-py,0.05,0.35);   // scraping the chassis slows you, not stops you
+        if(isRoof && py>g+3) roofTouch=true;
+      }
+    }
+    for(const rk of W.rocks){
+      // skip rocks falling into pits AND fully-airborne bulldozed ones — the rig drives OVER those
+      if(rk.dead || (rk.dy||0)>24 || (rk.dy||0)<-8 || (rk.qa!==undefined&&rk.qa<0.4) || Math.abs(rk.x-px)>60) continue;
+      const ry2=rockY(rk);
+      const dx=px-rk.x, dy=py-ry2, d2=dx*dx+dy*dy, rr=rk.r;
+      if(d2<rr*rr && d2>1){
+        const d=Math.sqrt(d2); const n={x:dx/d,y:dy/d};
+        const vnCar0=c.vx*n.x+c.vy*n.y;
+        cornerImpulse(px,py,n,rr-d,0.55,0.85);   // heavy boulder: unforgiving restitution, digs in
+        if(-vnCar0>140){                            // its inertia answers back — the rig gets shoved
+          c.vx += n.x*Math.min(240,-vnCar0)*0.10;
+          c.vy += n.y*Math.min(160,-vnCar0)*0.05;
+        }
+        const vnCar=c.vx*n.x+c.vy*n.y;
+        if(vnCar<0){
+          // bulldozer: a fast truck LAUNCHES rocks under/over itself — chaos, no bumper pile-up
+          const k = Math.abs(c.vx)>300 ? 19 : 9;   // dense: they do NOT want to move
+          rk.vx += (-n.x)*(-vnCar)*k/rk.r;
+          if(Math.abs(c.vx)>360 && (rk.dy||0)>=0 && Math.abs(rk.dvy||0)<1){
+            rk.dvy = -Math.min(300, 100+Math.abs(c.vx)*0.3);
+            sfxHit && sfxHit(0.18);
+          }
+        }
+        if(isRoof) roofTouch=true;
+      }
+    }
+  }
+  // wheels vs rocks
+  for(const wl of W.wheels){
+    for(const rk of W.rocks){
+      if(rk.dead || (rk.dy||0)>24 || (rk.qa!==undefined&&rk.qa<0.4) || Math.abs(rk.x-wl.x)>70) continue;
+      const ry2=rockY(rk);
+      const dx=wl.x-rk.x, dy=wl.y-ry2, d2=dx*dx+dy*dy, rr=rk.r+WR;
+      if(d2<rr*rr && d2>1){
+        const d=Math.sqrt(d2), nx=dx/d, ny=dy/d, pen=rr-d;
+        wl.x+=nx*pen; wl.y+=ny*pen;
+        const vn=wl.vx*nx+wl.vy*ny;
+        if(vn<0){ if(vn<-140) sfxClack(); wl.vx-=nx*vn*1.35; wl.vy-=ny*vn*1.35; rk.vx += (-nx)*(-vn)*14/rk.r;   // heavy boulders resist tire pressure
+        }
+      }
+    }
+  }
+  // rock dynamics: shoveled/rolled by the car, gravity on slopes, rolling resistance
+  for(const rk of W.rocks){
+    if(rk.dead) continue;
+    if(isPit(rk.x) && rk.x > W.collapseX){   // rolled over a cavern — no floor under it either
+      rk.dvy = (rk.dvy||0) + G*h;
+      rk.dy  = (rk.dy||0) + rk.dvy*h;
+      rk.rot = (rk.rot||0) + h*3.5;
+      if(rk.dy>300) rk.dead=true;
+      continue;
+    }
+    if(rk.x <= W.collapseX+2){          // the wavefront atomizes it: light, not rubble
+      for(let i=0;i<5;i++) W.parts.push({x:rk.x+rnd(-rk.r,rk.r),y:rockY(rk)+rnd(-rk.r,rk.r),
+        vx:rnd(-40,90),vy:rnd(-270,-70),life:rnd(0.5,1.2),t:0,size:rnd(2,4.5),c:'mote'});
+      W.parts.push({x:rk.x+rnd(-6,6),y:rockY(rk)-rk.r,vx:0,vy:rnd(-540,-360),life:rnd(0.35,0.6),t:0,size:rnd(16,28),c:'streak2'});
+      rk.dead=true; continue;
+    }
+    rk.vx = clamp(rk.vx, -500, 1250);
+    // virtual-particle behaviour: boulders pop out of existence and re-pop nearby
+    if(W.qon){
+      rk.qT-=h;
+      if(rk.qT<=0){
+        if(rk.qState===0){   // vanish in a puff of virtual light
+          rk.qState=1; rk.qT=rnd(1.0,3.6);
+          for(let i=0;i<4;i++) W.parts.push({x:rk.x+rnd(-rk.r,rk.r),y:rockY(rk)+rnd(-rk.r,rk.r),
+            vx:rnd(-60,60),vy:-rnd(60,240),life:rnd(0.4,0.9),t:0,size:rnd(1.6,3.6),c:'mote'});
+        } else {             // re-materialise on nearby solid ground
+          rk.qState=0; rk.qT=rnd(2.5,7);
+          for(let t=0;t<5;t++){
+            const nx=rk.x+rnd(-170,240);
+            if(groundAtX(nx)!==null && nx>W.collapseX+120 && !isPit(nx)){ rk.x=nx; rk.vx=0; rk.dy=0; rk.dvy=0; break; }
+          }
+          for(let i=0;i<4;i++) W.parts.push({x:rk.x+rnd(-rk.r,rk.r),y:rockY(rk)+rnd(-rk.r,rk.r),
+            vx:rnd(-60,60),vy:-rnd(60,240),life:rnd(0.4,0.9),t:0,size:rnd(1.6,3.6),c:'mote'});
+        }
+      }
+      const qTar = rk.qState===0?1:0;
+      rk.qa = (rk.qa===undefined?1:rk.qa) + (qTar-(rk.qa===undefined?1:rk.qa))*Math.min(1,10*h);
+      if(rk.qa<0.4) continue;   // intangible while phasing
+    }
+    const rotPrev=rk.rot||0;
+    rk.x += rk.vx*h;
+    rk.rot = rotPrev + rk.vx*h/Math.max(8,rk.r*0.8);
+    // lump physics: as a high side of the boulder rolls under it, it HURTS itself — violent hops
+    const lift = (erOf({rot:rk.rot,r:rk.r,ph:rk.ph,ph2:rk.ph2}) - erOf({rot:rotPrev,r:rk.r,ph:rk.ph,ph2:rk.ph2}))/h;
+    if(lift>45 && (rk.dy||0)>=-4 && Math.abs(rk.vx)>50){
+      rk.dvy = Math.min(rk.dvy||0, -60) - lift*1.4 - Math.abs(rk.vx)*0.16;
+      rk.dvy = Math.max(rk.dvy, -460);
+      if(lift>240) sfxClack && sfxClack();
+    }
+    if((rk.dy||0)!==0 || (rk.dvy||0)!==0){       // bulldozed / lumped into the air
+      rk.dvy = (rk.dvy||0) + G*h; rk.dy = (rk.dy||0) + rk.dvy*h;   // NEVER bare += on optional fields: undefined+num=NaN silently pinned every hop
+      rk.rot = (rk.rot||0) + h*4.5;
+      if(rk.dy>=0){ rk.dy=0; rk.dvy=0; }
+    }
+    rk.vx += G*slopeAt(rk.x)*0.45*h;
+    rk.vx *= Math.exp(-0.7*h);
+  }
+  // universal spin cap: slam impulses can't whip the rig into loops from the ground either
+  c.w = clamp(c.w, -2.4, 4.4);
+  // crash (roof contact — or riding inverted: suspension can technically hold it, but you're rolling out)
+  const aW=Math.atan2(Math.sin(c.a),Math.cos(c.a));
+  if(roofTouch || Math.abs(aW)>1.35){ c.crashT+=(roofTouch?1:1.4)*h; if(c.crashT>0.9){ die('YOU FLIPPED'); return; } }
+  else c.crashT=Math.max(0,c.crashT-h*2);
+  // falling: pits and collapsed ground have no floor — you drop, then you're gone
+  if(c.x <= W.collapseX-4){
+    cohereDie('LOST TO THE WAVE'); return;   // the front touches you: you cohere with everything else
+  } else {
+    // sinking in a hole — incl. +10px past the far lip, so a car sliding down the wall
+    // dies instead of gliding back onto the boundary
+    const p=W.pits.find(p=> c.x>=p[0]-4 && c.x<=p[1]+10);
+    if(p){ const edge=Math.max(groundOrDeep(p[0]-20), groundOrDeep(p[1]+20));
+      const lip = c.x<p[0]+45 || c.x>p[1]-45;           // at the walls: sink 130 = gone
+      if(c.y>edge+(lip?130:190)){ die('SWALLOWED BY THE CAVERN'); return; } }
+    else { const sp=W.spans.find(sp=>sp.state==='void'&&c.x>=sp.x0-4&&c.x<=sp.x1+10);
+      if(sp){ const edge=Math.max(groundOrDeep(sp.x0-20), groundOrDeep(sp.x1+20));
+        const lip = c.x<sp.x0+45 || c.x>sp.x1-45;
+        if(c.y>edge+(lip?130:190)){ die('DECORHERED INSIDE THE WAVE'); return; } } }
+  }
+  // collapse advances — faster when you're comfortable, relentless when close
+  const gapC = c.x - W.collapseX;
+  const eff = W.collapseBase + clamp((gapC-900)/8, 0, 90)   // pull away and it speeds up
+              - clamp((-150-gapC)/10, 0, 80);                // dead behind? it hesitates — photo-finish comebacks
+  W.collapseX += eff*h;
+  // crumble: chunks break off the lip as it advances
+  const eatIdx=Math.floor(W.collapseX/STEP);
+  if(!W.eaten[eatIdx] && W.heights[eatIdx]!==undefined){
+    W.eaten[eatIdx]=1;
+    // energy scattering: matter crosses the front and streams upward as light
+    const gTop=W.heights[eatIdx];
+    for(let i=0;i<5;i++) W.parts.push({x:W.collapseX+rnd(-6,10),y:gTop+rnd(-10,16),vx:rnd(-35,60),vy:rnd(-240,-60),life:rnd(0.6,1.4),t:0,size:rnd(1.6,4.2),c:'mote'});
+    if(Math.random()<0.75) W.parts.push({x:W.collapseX+rnd(-4,8),y:gTop-rnd(0,10),vx:rnd(-8,26),vy:rnd(-560,-330),life:rnd(0.3,0.62),t:0,size:rnd(18,34),c:'streak2'});
+    for(let i=0;i<2;i++) W.parts.push({x:W.collapseX+rnd(-12,4),y:gTop-rnd(0,14),vx:rnd(-26,-4),vy:rnd(-30,10),life:rnd(0.5,1.1),t:0,size:rnd(3,7),c:'dust'});
+    if(Math.random()<0.35) W.parts.push({x:W.collapseX+rnd(-2,8),y:gTop+rnd(-4,8),vx:rnd(-40,10),vy:rnd(-140,-20),life:rnd(0.5,1.0),t:0,size:rnd(3,7),c:'debris',rot:rnd(6),w:rnd(9)});
+  }
+  // terrain recoherence: at random intervals the ground SHAPE itself changes ahead of you
+  if(W.qon && W.time>W.nextMorph){
+    const mx0=c.x+520, mx1=mx0+rnd(480,920);
+    const A=rnd(22,48), B=rnd(7,15), p1=rnd(6.28), p2=rnd(6.28), dir=rnd(2)<1?-1:1;
+    const i0=Math.max(0,Math.floor(mx0/STEP)), i1=Math.min(W.heights.length-1,Math.ceil(mx1/STEP));
+    for(let i=i0;i<=i1;i++){
+      const xi=i*STEP, t=(xi-mx0)/(mx1-mx0);
+      if(isPit(xi)) continue;
+      let inSpan=false; for(const sp of W.spans){ if(xi>=sp.x0-STEP && xi<=sp.x1+STEP) {inSpan=true;break;} }
+      if(inSpan) continue;
+      const env=Math.pow(Math.sin(Math.PI*clamp(t,0,1)),2);
+      W.heights[i] = clamp(W.heights[i] + env*(dir*A*Math.sin(xi/160+p1) + B*Math.sin(xi/47+p2)), BASE_Y-235, BASE_Y+120);
+    }
+    W.nextMorph = W.time + rnd(4.5,8);
+    W.morphFlash = W.time;
+    for(let k=0;k<7;k++){ const xi=mx0+rnd(mx1-mx0); const gy=groundAtX(xi);
+      if(gy!==null) W.parts.push({x:xi,y:gy,vx:rnd(-25,25),vy:-rnd(160,420),life:rnd(0.4,0.8),t:0,size:rnd(14,28),c:'streak2'}); }
+    sfxCohere && sfxCohere(0.14);
+  }
+  W.dist=Math.max(W.dist,c.x-300);
+
+  // particles
+  stepParts(h);
+  for(const wl of W.wheels){
+    if(wl.grounded && (Math.abs(wl.slip)>120 || Math.random()<0.25)){
+      W.parts.push({x:wl.x,y:wl.y+WR*0.7,vx:-c.vx*0.08+rnd(-30,30),vy:rnd(-90,-20),life:rnd(0.35,0.8),t:0,size:rnd(2,5),c:'dust'});
+      wl.slip*=0.5;
+    }
+  }
+  if(sp>420 && Math.random()<0.4) W.parts.push({x:c.x-80*ca,y:c.y+rnd(-6,6),vx:-c.vx*0.1,vy:rnd(-20,20),life:0.3,t:0,size:rnd(1.5,3),c:'streak'});
+  // void embers
+  if(Math.random()<0.5) W.parts.push({x:W.collapseX+rnd(-30,20),y:camTop()+rnd(0,VH*0.7),vx:rnd(-25,-4),vy:rnd(30,110),life:rnd(0.8,1.8),t:0,size:rnd(1,2.6),c:'ember'});
+}
+function cornerImpulse(px,py,n,pen,e,mul){
+  const c=W.car;
+  pen=clamp(pen,0,18);   // penetration must be a small positive depth — never negative (that teleports the car)
+  if(pen<=0) return;
+  if(pen>5){ c.x+=n.x*(pen-5)*0.6; c.y+=n.y*(pen-5)*0.6; }   // shallow hits: impulse only, no body teleport
+  const rx=px-c.x, ry=py-c.y;
+  const vpx=c.vx - c.w*ry, vpy=c.vy + c.w*rx;
+  const vn=vpx*n.x+vpy*n.y;
+  if(vn<0){
+    const rc=rx*n.y-ry*n.x;
+    const J=-(1+e)*vn/(1/M + rc*rc/I);
+    if(J>11000) sfxHit(clamp(J/42000,0.25,1));
+    c.vx+=J*n.x/M; c.vy+=J*n.y/M; c.w+=rc*J/I;
+    // bump stops / crumple: a hard shell slam does not feed its full energy into pitch —
+    // without this, repeated front-corner slams pinned w at the spin cap and looped the rig
+    if(-vn>240) c.w *= 0.65;
+    const tx=-n.y, ty=n.x;
+    const vt=vpx*tx+vpy*ty;
+    const rtc=rx*ty-ry*tx;
+    let Jf=-vt/(1/M + rtc*rtc/I);
+    const lim=0.9*J*mul;
+    Jf=clamp(Jf,-lim,lim);
+    c.vx+=Jf*tx/M; c.vy+=Jf*ty/M; c.w+=rtc*Jf/I;
+  }
+}
+function wheelGround(wl,h){
+  wl.grounded=false;
+  // attitude gate: on its side / inverted the wheels CANNOT bite (wrong side of the shell).
+  // Without this the rig "drove" upside-down on invisible wheels at pitch ~ -3 rad.
+  const aWc = Math.atan2(Math.sin(W.car.a), Math.cos(W.car.a));
+  if(Math.abs(aWc) > 1.15){
+    wl.spin += wl.vx*0.0004;
+    return;
+  }
+  // test the wheel as a circle: bottom + shoulder samples, deepest wins.
+  // The old single-point test lost support on crests/steps (fell through, glided back).
+  let bx=wl.x, bp=-1e9, anyG=false;
+  for(const o of [-WR*0.72, 0, WR*0.72]){
+    const g=groundAtX(wl.x+o);
+    if(g===null) continue;
+    anyG=true;
+    const pen=wl.y+WR-g;
+    if(pen>bp){ bp=pen; bx=wl.x+o; }
+  }
+  if(!anyG){ wl.spin += (wl.vx*0.02+ (keys.right?0.42:0.012)); return; }
+  if(bp>0){
+    const s=slopeAt(bx); const inv=1/Math.hypot(1,s);
+    const n={x:s*inv,y:-inv}, t={x:inv,y:s*inv};
+    const pen=Math.min(bp,26);
+    wl.x+=n.x*pen*0.65; wl.y+=n.y*pen*0.65;
+    const vn=wl.vx*n.x+wl.vy*n.y;
+    if(vn<0){
+      if(vn<-170) sfxHit(Math.min(1,-vn/750));
+      // knobby rubber absorbs big landings — pogo-rebound at low-G unweights the truck
+      const e = vn<-420 ? 0.42 : 1.08;
+      wl.vx-=n.x*vn*e; wl.vy-=n.y*vn*e;
+      // a near-flat slam must not spin the rig: suspension + dampers eat landing pitch energy
+      const aWl=Math.atan2(Math.sin(W.car.a),Math.cos(W.car.a));
+      if(vn<-300 && Math.abs(aWl)<0.75) W.car.w *= 0.45;
+    }
+    const surf=surfaceAt(bx);
+    let vt=wl.vx*t.x+wl.vy*t.y;
+    const drag=(surf==='mud'?2.4:0.5);   // per second, applied over true dt (2 iters -> half each)
+    const before=vt;
+    vt*=Math.exp(-drag*h*0.5);
+    wl.slip=vt-before;
+    const vnNow=wl.vx*n.x+wl.vy*n.y;
+    wl.vx=t.x*vt+n.x*vnNow; wl.vy=t.y*vt+n.y*vnNow;
+    wl.grounded=true; wl.gt=0.12; wl.vt=vt; wl.tx=t.x; wl.ty=t.y; wl.surf=surf;
+    wl.spin=vt/WR*(1/180)*60 + (Math.abs(vt)>20?Math.sign(vt)*Math.abs(vt)*0.0006:0.008);
+  } else {
+    wl.spin += (keys.right?0.40:0.01) + wl.vx*0.0006;
+  }
+}
+function stepParts(h){
+  for(let i=W.parts.length-1;i>=0;i--){
+    const p=W.parts[i]; p.t+=h;
+    if(p.t>p.life){ W.parts.splice(i,1); continue; }
+    if(p.c==='mote'){ p.vy += -150*h; p.vx += Math.sin(p.t*9+p.size)*26*h; }
+    else if(p.c==='streak2'){ /* terminal rise — the line itself */ }
+    else if(p.c==='debris'){p.vy+=G*0.4*h; p.rot+=p.w*h;}
+    else if(p.c==='dust'){p.vy+=-120*h*0.3;}
+    p.x+=p.vx*h; p.y+=p.vy*h;
+  }
+}
+
+/* ---------- outcomes ---------- */
+function cohereDie(reason){
+  W.state='cohering'; W.reason=reason; W.cohereT=0; sfxCohere();
+}
+function cohereTick(h){
+  W.cohereT+=h;
+  const c=W.car;
+  // the rig scatters: silhouette shedding light along its outline
+  const n = Math.random()<0.9?2:0;
+  for(let i=0;i<n;i++){
+    const u=(Math.random()*2-1);
+    W.parts.push({x:c.x+u*62, y:c.y+(Math.random()*2-1)*26, vx:u*90+rnd(-40,40), vy:-rnd(90,330),
+      life:rnd(0.5,1.2), t:0, size:rnd(2,4.6), c:'mote'});
+  }
+  if(Math.random()<0.55) W.parts.push({x:c.x+rnd(-60,60), y:c.y-rnd(0,26), vx:rnd(-15,40), vy:-rnd(380,620),
+    life:rnd(0.3,0.55), t:0, size:rnd(18,34), c:'streak2'});
+  W.carAlpha = Math.max(0, 1-W.cohereT/0.85);
+  if(W.cohereT>0.95){
+    W.state='dead'; W.carAlpha=1;
+    showPanel(`<div class="fail"><h2>${W.reason}</h2>
+      <div class="stats">Level ${W.level} \u00b7 survived ${W.time.toFixed(1)}s \u00b7 ${Math.round(W.dist/40)} m</div>
+      <button id="bigbtn" class="retry" onclick="newLevel(W.level)">RETRY LEVEL ${W.level} (R)</button></div>`);
+  }
+}
+function die(reason){
+  W.state='dead'; W.reason=reason; sfxBoom();
+  showPanel(`<div class="fail"><h2>${reason}</h2>
+    <div class="stats">Level ${W.level} · survived ${W.time.toFixed(1)}s · ${Math.round(W.dist/40)} m</div>
+    <button id="bigbtn" class="retry" onclick="newLevel(W.level)">RETRY LEVEL ${W.level} (R)</button></div>`);
+}
+function winLevel(){
+  W.state='clear';
+  if(W.level+1>unlocked){ unlocked=W.level+1; localStorage.setItem('vr_unlocked',unlocked); }
+  if(W.level>=best){ best=W.level; localStorage.setItem('vr_best',best); }
+  sfxWin();
+  showPanel(`<div class="win"><h2>LEVEL ${W.level} CLEARED</h2>
+    <div class="stats">The ground held for 45 seconds.<br>${Math.round(W.dist/40)} m covered · the void is getting faster…</div>
+    <button id="bigbtn" onclick="newLevel(W.level+1)">LEVEL ${W.level+1} →</button>
+    &nbsp; <button id="bigbtn" class="retry" onclick="newLevel(W.level)">REPLAY</button></div>`);
+}
+
+/* ---------- rendering ---------- */
+let camX=0, camY=0;
+function camTop(){ return camY - VH/2; }
+function render(){
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  const c=W.car;
+  const tWanted = Math.max(c.x - VW*0.32, W.collapseX - 40);
+  camX = lerp(camX, tWanted, W.state==='menu'?0.05:0.12);
+  camY = lerp(camY, c.y - 60, 0.1);
+  const gap0=c.x-W.collapseX;
+  const shake=W.state==='running'?clamp(1-gap0/450,0,1):0;
+  if(shake>0) ctx.translate((Math.random()-0.5)*3.5*shake,(Math.random()-0.5)*3*shake);
+  // sky
+  const sky=ctx.createLinearGradient(0,0,0,VH);
+  sky.addColorStop(0,'#0d1024'); sky.addColorStop(0.55,'#232347'); sky.addColorStop(0.78,'#4a2f52'); sky.addColorStop(1,'#7a4630');
+  ctx.fillStyle=sky; ctx.fillRect(0,0,VW,VH);
+  // stars
+  ctx.fillStyle='rgba(255,255,255,.5)';
+  for(let i=0;i<40;i++){
+    const sx=(i*137.5 - camX*0.02)%(VW+40), sy=(i*61.3)%(VH*0.45);
+    ctx.globalAlpha=0.25+((i*7)%10)/16; ctx.fillRect((sx+VW+40)%(VW+40)-20,sy,1.6,1.6);
+  }
+  ctx.globalAlpha=1;
+  // parallax ridges
+  drawRidge(0.25, 150, '#1a1d38', 0.9);
+  drawRidge(0.45, 110, '#232748', 0.62);
+  // ground
+  const gx0=Math.floor((W.collapseX-40)/STEP)*STEP, gx1=camX+VW+60;
+  ctx.beginPath();
+  let started=false;
+  for(let x=gx0;x<=gx1;x+=STEP){
+    const g=groundAtX(x);
+    if(g===null){ started=false; continue; }
+    const sx=x-camX, sy=g-camY+VH/2;
+    if(!started){ ctx.moveTo(sx, VH+40); ctx.lineTo(sx,sy); started=true; }
+    else ctx.lineTo(sx,sy);
+  }
+  if(started){ ctx.lineTo(gx1-camX, VH+40); ctx.closePath(); }
+  const gg=ctx.createLinearGradient(0,VH*0.45,0,VH);
+  gg.addColorStop(0,'#5d4630'); gg.addColorStop(0.25,'#463324'); gg.addColorStop(1,'#1d1510');
+  ctx.fillStyle=gg; ctx.fill();
+  // surface crust
+  ctx.lineWidth=4; ctx.strokeStyle='#8fae63';
+  ctx.beginPath(); started=false;
+  for(let x=gx0;x<=gx1;x+=STEP){
+    const g=groundAtX(x);
+    if(g===null){ started=false; continue; }
+    const sx=x-camX, sy=g-camY+VH/2-2;
+    if(!started){ctx.moveTo(sx,sy);started=true;} else ctx.lineTo(sx,sy);
+  }
+  ctx.stroke();
+  ctx.lineWidth=1.5; ctx.strokeStyle='rgba(214,240,160,.55)';
+  ctx.beginPath(); started=false;
+  for(let x=gx0;x<=gx1;x+=STEP){
+    const g=groundAtX(x);
+    if(g===null){ started=false; continue; }
+    const sx=x-camX, sy=g-camY+VH/2-4;
+    if(!started){ctx.moveTo(sx,sy);started=true;} else ctx.lineTo(sx,sy);
+  }
+  ctx.stroke();
+  // mud
+  for(const m of W.mud){
+    if(m[1]<camX-40||m[0]>camX+VW+40) continue;
+    ctx.beginPath(); started=false;
+    for(let x=m[0];x<=m[1];x+=STEP){
+      const g=groundAtX(x); if(g===null) continue;
+      const sx=x-camX, sy=g-camY+VH/2-2;
+      if(!started){ctx.moveTo(sx,sy);started=true;} else ctx.lineTo(sx,sy);
+    }
+    for(let x=m[1];x>=m[0];x-=STEP){
+      const g=groundAtX(x); if(g===null) continue;
+      ctx.lineTo(x-camX, g-camY+VH/2+16);
+    }
+    ctx.closePath(); ctx.fillStyle='#3a2917'; ctx.fill();
+    ctx.strokeStyle='#241708'; ctx.stroke();
+  }
+  // rocks
+  for(const rk of W.rocks){
+    if(rk.x<camX-60||rk.x>camX+VW+60) continue;
+    if(rk.dead || (rk.dy||0)>1600) continue;
+    const ry2=rockY(rk), sx=rk.x-camX, sy=ry2-camY+VH/2;
+    const qa = rk.qa===undefined?1:rk.qa;
+    ctx.save(); ctx.globalAlpha=qa;
+    if(rk.rot){ ctx.translate(sx,sy); ctx.rotate(rk.rot); ctx.translate(-sx,-sy); }
+    const rg=ctx.createRadialGradient(sx-rk.r*0.4,sy-rk.r*0.5,2,sx,sy,rk.r*1.1);
+    rg.addColorStop(0,'#8b8fa3'); rg.addColorStop(1,'#33364a');
+    ctx.fillStyle=rg; ctx.beginPath();
+    if(rk.pk){
+      for(let k=0;k<rk.pk.length;k++){
+        const an=rk.pk[k][0], rr=rk.r*rk.pk[k][1];
+        const px2=sx+Math.cos(an)*rr, py2=sy+Math.sin(an)*rr;
+        k?ctx.lineTo(px2,py2):ctx.moveTo(px2,py2);
+      }
+      ctx.closePath();
+    } else ctx.arc(sx,sy,rk.r,0,7);
+    ctx.fill();
+    ctx.strokeStyle='#23262f'; ctx.stroke();
+    ctx.globalAlpha=1; ctx.restore();
+    if(qa<0.97){   // materialising out of / into the vacuum
+      ctx.save(); ctx.globalCompositeOperation='lighter'; ctx.globalAlpha=(1-qa)*0.8;
+      ctx.fillStyle='rgba(150,110,255,0.5)'; ctx.beginPath(); ctx.arc(sx,sy,rk.r*1.45,0,7); ctx.fill();
+      ctx.globalAlpha=1; ctx.restore();
+    }
+  }
+  // pits (void below)
+  for(const p of W.pits){
+    if(p[1]<camX-40||p[0]>camX+VW+40) continue;
+    const l=p[0]-camX, r=p[1]-camX;
+    const gL=groundAtX(p[0]-STEP)!==null?groundAtX(p[0]-STEP):BASE_Y;
+    const gR=groundAtX(p[1]+STEP)!==null?groundAtX(p[1]+STEP):BASE_Y;
+    ctx.fillStyle='#04050c';
+    ctx.beginPath();
+    ctx.moveTo(l-6, gL-camY+VH/2-3);
+    ctx.lineTo(l+8, VH+40); ctx.lineTo(r-8, VH+40); ctx.lineTo(r+6, gR-camY+VH/2-3);
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle='rgba(123,92,255,.5)'; ctx.lineWidth=2; ctx.stroke();
+    const cg=ctx.createLinearGradient(0,VH-110,0,VH);
+    cg.addColorStop(0,'rgba(255,110,40,0)'); cg.addColorStop(1,'rgba(255,110,40,.20)');
+    ctx.fillStyle=cg; ctx.fillRect(l, VH-110, r-l, 110);
+  }
+  // quantum spans: superposition wash / observation meter / collapsed cavern
+  if(W.qon) for(const sp of W.spans){
+    if(sp.x1<camX-40||sp.x0>camX+VW+40) continue;
+    const l=sp.x0-camX, r=sp.x1-camX;
+    if(sp.state==='void'){
+      const gL=groundAtX(sp.x0-STEP), gR=groundAtX(sp.x1+STEP);
+      ctx.fillStyle='#050311';
+      ctx.beginPath();
+      ctx.moveTo(l-4,(gL!==null?gL:BASE_Y)-camY+VH/2-3);
+      ctx.lineTo(l+6,VH+40); ctx.lineTo(r-6,VH+40); ctx.lineTo(r+4,(gR!==null?gR:BASE_Y)-camY+VH/2-3);
+      ctx.closePath(); ctx.fill();
+      ctx.strokeStyle='rgba(160,120,255,.7)'; ctx.lineWidth=2; ctx.stroke();
+      continue;
+    }
+    if(sp.state!=='super') continue;
+    const k=1-sp.obs;
+    const gmid=groundAtX((sp.x0+sp.x1)/2); const ym=(gmid!==null?gmid:BASE_Y)-camY+VH/2;
+    ctx.fillStyle=`rgba(125,95,255,${(0.09+0.20*k).toFixed(3)})`;
+    ctx.fillRect(l, ym-70, r-l, 90);
+    ctx.setLineDash([6,6]); ctx.strokeStyle=`rgba(150,190,255,${(0.25+0.35*k).toFixed(3)})`; ctx.lineWidth=1.5;
+    ctx.beginPath(); ctx.moveTo(l,ym-70); ctx.lineTo(l,ym+12); ctx.moveTo(r,ym-70); ctx.lineTo(r,ym+12); ctx.stroke();
+    ctx.setLineDash([]);
+    const bw=Math.min(46,(r-l)), bx=(l+r)/2-bw/2, byy=ym-78;
+    ctx.fillStyle='rgba(20,26,44,.8)'; ctx.fillRect(bx,byy,bw,5);
+    ctx.fillStyle='rgba(159,216,255,'+(0.35+0.65*sp.obs).toFixed(2)+')'; ctx.fillRect(bx,byy,bw*sp.obs,5);
+    if(sp.obs>0.03){ ctx.fillStyle='rgba(159,216,255,.85)'; ctx.font='600 9px ui-monospace, Menlo, monospace'; ctx.textAlign='center';
+      ctx.fillText('OBSERVING', (l+r)/2, byy-4); ctx.textAlign='left'; }
+  }
+  // THE COLLAPSE — behind the edge the world is simply gone
+  const edge=W.collapseX-camX;
+  const vt0=performance.now()/1000;
+  if(edge>-40){
+    const ag=ctx.createLinearGradient(edge-340,0,edge+6,0);
+    ag.addColorStop(0,'#030309'); ag.addColorStop(0.7,'#060512'); ag.addColorStop(1,'#0a0817');
+    ctx.fillStyle=ag; ctx.fillRect(-300,-10,edge+306,VH+20);
+    const gE=(()=>{ const g=groundAtX(W.collapseX+STEP); return g!==null?g:BASE_Y; })();
+    const yT=gE-camY+VH/2;
+    // the front is not a cliff — it is a coherence edge: matter streams upward as light
+    ctx.globalCompositeOperation='lighter';
+    const fg=ctx.createLinearGradient(edge-30,0,edge+14,0);
+    fg.addColorStop(0,'rgba(123,70,255,0)');
+    fg.addColorStop(0.55,`rgba(150,110,255,${0.16+0.05*Math.sin(vt0*7.3)})`);
+    fg.addColorStop(1,'rgba(225,214,255,0.05)');
+    ctx.fillStyle=fg; ctx.fillRect(edge-30,0,44,yT+10);
+    // streamers of light peeling off the front
+    for(let i=0;i<9;i++){
+      const ph=i*2.17+vt0*3.4;
+      const xx=edge-6+7*Math.sin(ph)+(i%3)*4;
+      const hh=44+38*Math.sin(i*1.7+vt0*8.1);
+      const tg=ctx.createLinearGradient(0,yT,0,yT-hh);
+      tg.addColorStop(0,`rgba(228,218,255,${0.4+0.25*Math.abs(Math.sin(ph*1.9))})`);
+      tg.addColorStop(1,'rgba(150,110,255,0)');
+      ctx.fillStyle=tg; ctx.fillRect(xx, yT-hh, 2.2, hh);
+    }
+    // bright seam at the ground line
+    ctx.fillStyle=`rgba(240,235,255,${0.55+0.2*Math.sin(vt0*11)})`;
+    ctx.fillRect(edge-3, yT-2, 4.5, 9);
+    ctx.globalCompositeOperation='source-over';
+    // glow rising from whatever is down there
+    const dg=ctx.createLinearGradient(0,yT+80,0,yT+330);
+    dg.addColorStop(0,'rgba(123,70,255,0)'); dg.addColorStop(1,'rgba(123,70,255,0.30)');
+    ctx.fillStyle=dg; ctx.fillRect(edge-150,yT+80,165,VH);
+  }
+  // particles
+  for(const p of W.parts){
+    const k=1-p.t/p.life, sx=p.x-camX, sy=p.y-camY+VH/2;
+    if(p.c==='dust'){ ctx.fillStyle=`rgba(190,170,130,${0.5*k})`; ctx.beginPath(); ctx.arc(sx,sy,p.size*(1.4-k*0.4),0,7); ctx.fill(); }
+    else if(p.c==='ember'){ ctx.fillStyle=`rgba(160,130,255,${0.65*k})`; ctx.fillRect(sx,sy,p.size,p.size*2); }
+    else if(p.c==='streak'){ ctx.fillStyle=`rgba(255,255,255,${0.25*k})`; ctx.fillRect(sx,sy,5,1); }
+    else if(p.c==='debris'){
+      ctx.save(); ctx.translate(sx,sy); ctx.rotate(p.rot);
+      ctx.fillStyle=`rgba(90,70,50,${k})`; ctx.fillRect(-p.size/2,-p.size/2,p.size,p.size*0.7); ctx.restore();
+    }
+    else if(p.c==='mote'){
+      ctx.globalCompositeOperation='lighter';
+      ctx.fillStyle=`rgba(150,110,255,${0.45*k})`; ctx.beginPath(); ctx.arc(sx,sy,p.size*2.8,0,7); ctx.fill();
+      ctx.fillStyle=`rgba(235,228,255,${0.9*k})`;  ctx.beginPath(); ctx.arc(sx,sy,p.size*0.95,0,7); ctx.fill();
+      ctx.globalCompositeOperation='source-over';
+    }
+    else if(p.c==='streak2'){
+      ctx.globalCompositeOperation='lighter';
+      const g2=ctx.createLinearGradient(sx,sy,sx,sy+p.size);
+      g2.addColorStop(0,`rgba(255,255,255,${0.85*k})`); g2.addColorStop(1,'rgba(150,110,255,0)');
+      ctx.fillStyle=g2; ctx.fillRect(sx-1.2,sy,2.6,p.size);
+      ctx.globalCompositeOperation='source-over';
+    }
+  }
+  // headlight observation beam (strongest when easing off — that's when it stabilizes matter)
+  if(W.qon && (W.state==='running'||W.state==='cohering')){
+    const c0=W.car; const a0=Math.atan2(Math.sin(c0.a),Math.cos(c0.a));
+    const lit=0.08+0.18*(1-W.thrSm*0.75);
+    ctx.save();
+    ctx.translate(c0.x-camX, c0.y-camY+VH/2);
+    ctx.rotate(a0);                        // the beam swings with the truck — nose-up aims skyward
+    const bx=72, by=-26;
+    const bgm=ctx.createLinearGradient(bx,0,bx+640,0);
+    bgm.addColorStop(0,'rgba(160,220,255,'+lit.toFixed(3)+')'); bgm.addColorStop(1,'rgba(160,220,255,0)');
+    ctx.fillStyle=bgm;
+    ctx.beginPath(); ctx.moveTo(bx,by-6); ctx.lineTo(bx+640,by-96); ctx.lineTo(bx+640,by+84); ctx.lineTo(bx,by+8); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+  // car — with probability-cloud ghosts while your position is uncertain
+  ctx.globalAlpha = W.carAlpha;
+  if(W.qon && W.sig>5){
+    const bx2=W.car.x;
+    for(const o of [-W.sig*1.35, W.sig*1.35]){ W.car.x=bx2+o; ctx.globalAlpha=0.14*W.carAlpha; drawCar(); }
+    W.car.x=bx2; ctx.globalAlpha=W.carAlpha;
+  }
+  drawCar();
+  // coherence flux glare: the rig glows violet and flickers as boost eats its wavefunction
+  if(W.flux>0.3 && W.state==='running'){
+    const cx2=W.car.x-camX, cy2=W.car.y-camY+VH/2;
+    ctx.save(); ctx.globalCompositeOperation='lighter';
+    const fk = (W.flux-0.3)/0.7;
+    const flick = 0.5+0.5*Math.sin(W.time*(14+fk*30));
+    ctx.globalAlpha = 0.15+0.5*fk*flick;
+    const fg2=ctx.createRadialGradient(cx2,cy2,4,cx2,cy2,95);
+    fg2.addColorStop(0,'rgba(220,190,255,0.9)'); fg2.addColorStop(0.5,'rgba(150,110,255,0.5)'); fg2.addColorStop(1,'rgba(150,110,255,0)');
+    ctx.fillStyle=fg2; ctx.fillRect(cx2-95,cy2-95,190,190);
+    ctx.globalAlpha=1; ctx.restore();
+    if(Math.random()<fk*0.5) W.parts.push({x:W.car.x+rnd(-55,55),y:W.car.y+rnd(-20,20),vx:rnd(-30,30),vy:-rnd(80,260),life:rnd(0.3,0.7),t:0,size:rnd(1.4,3),c:'mote'});
+  }
+  ctx.globalAlpha=1;
+  // quantum HUD
+  if(W.qon && W.state==='running'){
+    // coherence flux meter — how close boost has brought the rig to becoming light
+    const fw=150, fx=VW-16-fw, fy=VH-96;
+    ctx.fillStyle='rgba(255,255,255,0.55)'; ctx.font='600 9px ui-monospace, Menlo, monospace'; ctx.textAlign='right';
+    ctx.fillText('COHERENCE FLUX', fx+fw, fy-4);
+    ctx.fillStyle='rgba(140,140,170,0.25)'; ctx.fillRect(fx,fy,fw,6);
+    const fk=W.flux;
+    ctx.fillStyle = fk<0.5?'rgba(120,220,255,0.85)':(fk<0.78?'rgba(190,140,255,0.95)':'rgba(255,240,255,'+(0.7+0.3*Math.sin(W.time*22))+')');
+    ctx.fillRect(fx,fy,fw*fk,6);
+    if(fk>0.62){ ctx.fillStyle='rgba(255,235,255,'+(0.6+0.4*Math.sin(W.time*16))+')'; ctx.font='700 11px ui-monospace, Menlo, monospace';
+      ctx.fillText('DECOHERENCE IMMINENT — RELEASE THROTTLE', VW-16, fy-16); }
+    // terrain recoherence toast
+    if(W.time-W.morphFlash<1.3){
+      ctx.fillStyle='rgba(190,160,255,'+(1-(W.time-W.morphFlash)/1.3)*0.85+')';
+      ctx.font='700 12px ui-monospace, Menlo, monospace'; ctx.textAlign='center';
+      ctx.fillText('TERRAIN RECOHERENCE AHEAD', VW/2, VH*0.2);
+    }
+    if(W.sig>4){
+      ctx.fillStyle='rgba(140,210,255,.9)'; ctx.font='700 12px ui-monospace, Menlo, monospace'; ctx.textAlign='right';
+      ctx.fillText('\u0394x \u00b1 '+W.sig.toFixed(0)+' px', VW-16, VH-64);
+      ctx.textAlign='left';
+    }
+    if(W.time<7.5){
+      const a=clamp(7.5-W.time,0,1)*clamp((W.time-1)*0.8,0,1);
+      if(a>0.02){
+        ctx.fillStyle='rgba(190,230,255,'+(0.9*a).toFixed(3)+')'; ctx.font='600 14px ui-monospace, Menlo, monospace'; ctx.textAlign='center';
+        ctx.fillText('CRUISE = COHERENCE \u00b7 “.” = +27% POWER \u00b7 HOLD 8s = COHERENCE BURN', VW/2, VH*0.28);
+        ctx.fillText('AT CRUISE SPEED YOUR HEADLIGHTS FREEZE SPANS SOLID', VW/2, VH*0.28+20);
+        ctx.fillText('UNWATCHED GROUND GAMBLES: GROUND \u00b7 CAVERN \u00b7 LAUNCH RAMP', VW/2, VH*0.28+40);
+        ctx.textAlign='left';
+      }
+    }
+  }
+  // red danger vignette
+  const gapPx=(W.car.x-W.collapseX);
+  if(gapPx<320 && W.state==='running'){
+    const a=clamp((320-gapPx)/320,0,1)*0.30*(0.75+0.25*Math.sin(vt0*8));
+    const rg=ctx.createLinearGradient(0,0,VW*0.45,0);
+    rg.addColorStop(0,`rgba(255,40,30,${a})`); rg.addColorStop(1,'rgba(255,40,30,0)');
+    ctx.fillStyle=rg; ctx.fillRect(0,0,VW*0.32,VH);
+  }
+}
+function drawRidge(f, amp, col, a){
+  ctx.globalAlpha=a; ctx.fillStyle=col; ctx.beginPath();
+  const base=VH*0.55 - (camY-BASE_Y)*f*0.5;
+  ctx.moveTo(-10,VH+10);
+  for(let sx=-10;sx<=VW+10;sx+=14){
+    const wx=(sx+camX*f);
+    const y=base - amp - 60*Math.sin(wx*0.0021) - 34*Math.sin(wx*0.0053+2);
+    ctx.lineTo(sx,y);
+  }
+  ctx.lineTo(VW+10,VH+10); ctx.closePath(); ctx.fill(); ctx.globalAlpha=1;
+}
+
+function roundRect(x,y,w,h,r){
+  ctx.beginPath();
+  ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath();
+}
+
+/* ---------- HUD / overlay ---------- */
+const $=s=>document.querySelector(s);
+const panel=$('#panel'), center=$('#center');
+function updHud(){
+  $('#timer').innerHTML=`<span class="lbl">SURVIVE</span>${Math.max(0,W.timeLeft).toFixed(1)}`;
+  $('#timer').style.color = W.timeLeft<10?'#ff6a5a':'#e8e9f2';
+  $('#lvl').innerHTML=`LEVEL ${W.level}<span class="best">BEST: LEVEL ${best}</span>`;
+  $('#spd').textContent=Math.round(Math.hypot(W.car.vx,W.car.vy)*0.14);
+  const gapPx=W.car.x-W.collapseX, f=clamp(gapPx/(VW*0.75),0,1);
+  const bar=$('#voidbar i'); bar.style.width=(f*100)+'%';
+  bar.style.background = f>0.5?'var(--ok)':f>0.25?'#e8b23a':'var(--danger)';
+}
+function showPanel(html){ panel.innerHTML=html; center.classList.remove('hidden'); }
+function hideCenter(){ center.classList.add('hidden'); }
+function menuPanel(){
+  let lv='';
+  for(let i=1;i<=Math.max(unlocked,Math.min(12,best));i++){
+    lv+=`<button class="${i<=unlocked?'':'locked'} ${i===1?'cur':''}" ${i<=unlocked?`onclick="startGame(${i})"`:''}>${i}</button>`;
+  }
+  showPanel(`<h1>VOID RUNNER</h1>
+    <div class="sub">The ground behind you is collapsing into the void. Keep ahead for 45 seconds.</div>
+    <div class="keys">
+      <b>→ / D</b> throttle<br>
+      <b>← / A</b> brake / reverse<br>
+      <b>← → in the air</b> rotate (don't land on your roof)<br>
+      <b>R</b> restart · <b>P</b> pause · <b>M</b> mute
+    </div>
+    <div id="lvls">${lv}</div><br>
+    <button id="bigbtn" onclick="startGame(1)">START · LEVEL 1</button>`);
+}
+function startGame(lvl){ newLevel(lvl); }
+
+/* ---------- audio (tiny synth) ---------- */
+let AC=null, engOsc, engGain, engFilt, rumbleSrc, rumbleGain, master, muted=false;
+function initAudio(){
+  if(AC){ if(AC.state==='suspended') AC.resume(); return; }
+  if(muted) return;
+  try{
+    AC=new (window.AudioContext||window.webkitAudioContext)();
+    master=AC.createGain(); master.gain.value=0.5; master.connect(AC.destination);
+    engOsc=AC.createOscillator(); engOsc.type='sawtooth'; engOsc.frequency.value=64;
+    engFilt=AC.createBiquadFilter(); engFilt.type='lowpass'; engFilt.frequency.value=420;
+    engGain=AC.createGain(); engGain.gain.value=0;
+    engOsc.connect(engFilt); engFilt.connect(engGain); engGain.connect(master); engOsc.start();
+    const o2=AC.createOscillator(); o2.type='square'; o2.frequency.value=64; o2.detune.value=8;
+    o2.connect(engFilt); o2.start();
+    const buf=AC.createBuffer(1,AC.sampleRate*2,AC.sampleRate);
+    const d=buf.getChannelData(0); for(let i=0;i<d.length;i++) d[i]=Math.random()*2-1;
+    rumbleSrc=AC.createBufferSource(); rumbleSrc.buffer=buf; rumbleSrc.loop=true;
+    const rf=AC.createBiquadFilter(); rf.type='lowpass'; rf.frequency.value=140;
+    rumbleGain=AC.createGain(); rumbleGain.gain.value=0;
+    rumbleSrc.connect(rf); rf.connect(rumbleGain); rumbleGain.connect(master); rumbleSrc.start();
+  }catch(e){}
+}
+function audioTick(){
+  if(!AC||muted) return;
+  const run=W.state==='running';
+  const sp=Math.hypot(W.car.vx,W.car.vy);
+  engGain.gain.value = run? (keys.right?0.055:0.03)+Math.min(0.05,sp*0.00009) : 0;
+  engOsc.frequency.value = 58 + Math.min(220, sp*0.30) + (keys.right?26:0) + (keys.boost&&run ? 70+sp*0.16 : 0);
+  if(run && keys.boost) engGain.gain.value += 0.028;   // the +27% is meant to be HEARD
+  engFilt.frequency.value = 380 + sp*0.8;
+  const gap=W.car.x-W.collapseX;
+  rumbleGain.gain.value = run? clamp((700-gap)/700,0,1)*0.16 : 0;
+}
+function sfxCohere(vol){ if(!AC||muted)return;
+  const t0=AC.currentTime, o=AC.createOscillator(), g=AC.createGain();
+  o.type='sine'; o.frequency.setValueAtTime(180,t0); o.frequency.exponentialRampToValueAtTime(1600,t0+0.55);
+  g.gain.setValueAtTime(vol||0.16,t0); g.gain.exponentialRampToValueAtTime(0.001,t0+0.65);
+  o.connect(g); g.connect(master); o.start(t0); o.stop(t0+0.7);
+}
+function sfxBoom(){ if(!AC||muted)return;
+  const o=AC.createOscillator(), g=AC.createGain();
+  o.type='sawtooth'; o.frequency.setValueAtTime(160,AC.currentTime);
+  o.frequency.exponentialRampToValueAtTime(30,AC.currentTime+0.5);
+  g.gain.setValueAtTime(0.25,AC.currentTime); g.gain.exponentialRampToValueAtTime(0.001,AC.currentTime+0.6);
+  o.connect(g); g.connect(master); o.start(); o.stop(AC.currentTime+0.65);
+}
+let noiseB=null, lastHit=-1, lastClack=-1;
+function noiseBuf(){
+  if(!noiseB){ noiseB=AC.createBuffer(1,(AC.sampleRate*0.25)|0,AC.sampleRate);
+    const d=noiseB.getChannelData(0); for(let i=0;i<d.length;i++) d[i]=Math.random()*2-1; }
+  return noiseB;
+}
+function sfxHit(v){            // landing / chassis thud
+  if(!AC||muted||AC.state!=='running') return;
+  const t=AC.currentTime; v=clamp(v,0.12,1);
+  if(t-lastHit<0.05) return; lastHit=t;
+  const src=AC.createBufferSource(); src.buffer=noiseBuf();
+  const f=AC.createBiquadFilter(); f.type='lowpass'; f.frequency.value=140+560*v;
+  const g=AC.createGain(); g.gain.setValueAtTime(0.20*v,t); g.gain.exponentialRampToValueAtTime(0.001,t+0.09+0.14*v);
+  src.connect(f); f.connect(g); g.connect(master); src.start(t); src.stop(t+0.3);
+  const o=AC.createOscillator(); o.type='sine';
+  o.frequency.setValueAtTime(95,t); o.frequency.exponentialRampToValueAtTime(38,t+0.12);
+  const og=AC.createGain(); og.gain.setValueAtTime(0.28*v,t); og.gain.exponentialRampToValueAtTime(0.001,t+0.16);
+  o.connect(og); og.connect(master); o.start(t); o.stop(t+0.2);
+}
+function sfxClack(){           // wheel vs rock
+  if(!AC||muted||AC.state!=='running') return;
+  const t=AC.currentTime;
+  if(t-lastClack<0.06) return; lastClack=t;
+  const src=AC.createBufferSource(); src.buffer=noiseBuf();
+  const f=AC.createBiquadFilter(); f.type='bandpass'; f.frequency.value=1400+rnd(900); f.Q.value=1.2;
+  const g=AC.createGain(); g.gain.setValueAtTime(0.12,t); g.gain.exponentialRampToValueAtTime(0.001,t+0.07);
+  src.connect(f); f.connect(g); g.connect(master); src.start(t); src.stop(t+0.1);
+}
+function sfxWin(){ if(!AC||muted)return;
+  [440,554,659,880].forEach((f,i)=>{
+    const o=AC.createOscillator(), g=AC.createGain();
+    o.type='triangle'; o.frequency.value=f;
+    const t=AC.currentTime+i*0.12;
+    g.gain.setValueAtTime(0,t); g.gain.linearRampToValueAtTime(0.16,t+0.02); g.gain.exponentialRampToValueAtTime(0.001,t+0.5);
+    o.connect(g); g.connect(master); o.start(t); o.stop(t+0.55);
+  });
+}
+function toggleMute(){
+  muted=!muted; $('#bmute').textContent=muted?'🔇':'🔊';
+  if(master) master.gain.value=muted?0:0.5;
+}
+document.addEventListener('pointerdown', initAudio, true);
+document.addEventListener('touchstart', initAudio, true);
+document.addEventListener('mousedown', initAudio, true);
+$('#bmute').onclick=()=>{initAudio();toggleMute()};
+$('#brestart').onclick=doRestart;
+
+/* ---------- main loop ---------- */
+let last=performance.now(), acc=0;
+const FIXED=1/240;
+function frame(now){
+  requestAnimationFrame(frame);
+  let dt=(now-last)/1000; last=now;
+  if(dt>0.05) dt=0.05;
+  acc+=dt;
+  while(acc>=FIXED){ step(FIXED); acc-=FIXED; }
+  render(); audioTick(); updHud();
+}
+// init world for menu background
+W.rough=0.3; extendTerrain(3500);
+W.car.x=300; W.car.y=groundOrDeep(300)-120; W.wheels=[mkWheel(-AX),mkWheel(AX)];
+menuPanel(); updHud();
+requestAnimationFrame(frame);
+
+function drawCar(){
+  const c=W.car;
+  const sx=c.x-camX, sy=c.y-camY+VH/2;
+  // ---- suspension: axle beams, coil-overs, knobby tires ----
+  for(const wl of W.wheels){
+    const A=wheelAnchor(wl);
+    const ax=A.x-camX, ay=A.y-camY+VH/2;
+    const wx=wl.x-camX, wy=wl.y-camY+VH/2;
+    ctx.strokeStyle='#1c1f2b'; ctx.lineWidth=7; ctx.lineCap='round';
+    ctx.beginPath(); ctx.moveTo(ax,ay); ctx.lineTo(wx,wy); ctx.stroke();
+    const dx=wx-ax, dy=wy-ay, ln=Math.hypot(dx,dy)||1;
+    const ux=-dy/ln*7, uy=dx/ln*7;
+    ctx.strokeStyle='#8d95b8'; ctx.lineWidth=2.4;
+    ctx.beginPath(); ctx.moveTo(ax+ux,ay+uy);
+    const n=8;
+    for(let i=1;i<n;i++){
+      const t=i/n;
+      ctx.lineTo(lerp(ax,wx,t)+ux*((i%2)?1:-1)*0.9, lerp(ay,wy,t)+uy*((i%2)?1:-1)*0.9);
+    }
+    ctx.lineTo(wx+ux,wy+uy); ctx.stroke();
+    // tire
+    ctx.save(); ctx.translate(wx,wy); ctx.rotate(wl.spin*8);
+    ctx.fillStyle='#101116'; ctx.beginPath(); ctx.arc(0,0,WR-3,0,7); ctx.fill();
+    const mud = wl.surf==='mud' && wl.grounded;
+    ctx.fillStyle=mud?'#3d2c16':'#22242e';
+    for(let i=0;i<12;i++){ ctx.save(); ctx.rotate(i*Math.PI/6); ctx.fillRect(-4.8,-(WR+2),9.6,8.5); ctx.restore(); }
+    ctx.strokeStyle=mud?'#5a4020':'#34374a'; ctx.lineWidth=3;
+    ctx.beginPath(); ctx.arc(0,0,WR-8,0,7); ctx.stroke();
+    ctx.fillStyle='#0c0d11'; ctx.beginPath(); ctx.arc(0,0,WR*0.55,0,7); ctx.fill();
+    ctx.fillStyle='#b9c0d8'; ctx.beginPath(); ctx.arc(0,0,WR*0.40,0,7); ctx.fill();
+    ctx.strokeStyle='#5c6272'; ctx.lineWidth=2.4;
+    for(let i=0;i<6;i++){ const an=i*Math.PI/3;
+      ctx.beginPath(); ctx.moveTo(Math.cos(an)*4,Math.sin(an)*4);
+      ctx.lineTo(Math.cos(an)*(WR*0.40-2),Math.sin(an)*(WR*0.40-2)); ctx.stroke(); }
+    ctx.fillStyle='#ff5a2a'; ctx.beginPath(); ctx.arc(0,0,3.6,0,7); ctx.fill();
+    ctx.fillStyle='#dfe3ee';
+    for(let i=0;i<6;i++){ const an=i*Math.PI/3+0.26;
+      ctx.beginPath(); ctx.arc(Math.cos(an)*WR*0.48,Math.sin(an)*WR*0.48,1.5,0,7); ctx.fill(); }
+    ctx.fillStyle='#eef1f7'; ctx.font='700 8px Arial'; ctx.textAlign='center';
+    ctx.fillText('M/T', 0, -(WR-10));   // white-letter mud-terrains, as nature intended
+    ctx.restore();
+  }
+  // ---- truck body: '83 Hilux single cab, gloss black (Marty's rig, almost) ----
+  ctx.save(); ctx.translate(sx,sy); ctx.rotate(c.a);
+  const bg=ctx.createLinearGradient(0,-HH-18,0,HH+6);
+  bg.addColorStop(0,'#5a6172'); bg.addColorStop(0.32,'#23262f'); bg.addColorStop(0.62,'#101218'); bg.addColorStop(1,'#05060a');
+  roundRect(-HW,-HH,HW*2,HH*2+8,6); ctx.fillStyle=bg; ctx.fill();
+  ctx.strokeStyle='#03040a'; ctx.lineWidth=2; ctx.stroke();
+  // showroom shine: one long specular streak + wave-side violet reflection along the rear
+  ctx.strokeStyle='rgba(255,255,255,0.20)'; ctx.lineWidth=2;
+  ctx.beginPath(); ctx.moveTo(-HW+7,-HH+5); ctx.quadraticCurveTo(0,-HH+2,HW-8,-HH+4); ctx.stroke();
+  const vg=ctx.createLinearGradient(-HW,0,-HW+26,0);
+  vg.addColorStop(0,'rgba(150,110,255,0.28)'); vg.addColorStop(1,'rgba(150,110,255,0)');
+  ctx.fillStyle=vg; ctx.fillRect(-HW,-HH,26,HH*2+8);
+  // bed side: silver stake rail + tailgate-era decals
+  ctx.fillStyle='#343947';
+  ctx.beginPath(); ctx.moveTo(-HW+2,-HH+1); ctx.lineTo(-HW+1,-HH-14); ctx.lineTo(-7,-HH-16); ctx.lineTo(-6,-HH+1); ctx.closePath();
+  ctx.fill(); ctx.strokeStyle='#03040a'; ctx.lineWidth=2; ctx.stroke();
+  ctx.strokeStyle='rgba(200,208,226,0.5)'; ctx.lineWidth=1.4;   // stake rail top edge
+  ctx.beginPath(); ctx.moveTo(-HW+1,-HH-13); ctx.lineTo(-7,-HH-15); ctx.stroke();
+  ctx.strokeStyle='#0a0b10'; ctx.lineWidth=2.5;
+  ctx.beginPath(); ctx.moveTo(-HW+5,-HH-8); ctx.lineTo(-9,-HH-9); ctx.stroke();
+  ctx.fillStyle='#3a3f4e'; ctx.fillRect(-6,-HH-21,4,21);          // cab bulkhead
+  ctx.font='700 6px ui-monospace, Menlo, monospace'; ctx.textAlign='left';
+  ctx.fillStyle='#c8cede'; ctx.fillText('LOLUX', -HW+5, -HH-4);    // bed-side lettering, sounds familiar
+  ctx.fillStyle='#e8b53a'; ctx.fillText('4x4', -HW+5, -HH+6);      // era-correct yellow decal
+  // the payload: a speaker box + the cable off the front (you know what it's for)
+  ctx.fillStyle='#1a1c24'; ctx.fillRect(-33,-HH-13,20,13);
+  ctx.strokeStyle='#3c4152'; ctx.lineWidth=1.6; ctx.strokeRect(-33,-HH-13,20,13);
+  ctx.strokeStyle='#454b5e'; ctx.beginPath(); ctx.arc(-23,-HH-6.5,4.2,0,7); ctx.stroke();
+  ctx.fillStyle='#0c0d12'; ctx.beginPath(); ctx.arc(-23,-HH-6.5,1.6,0,7); ctx.fill();
+  ctx.strokeStyle='#c9b23a'; ctx.lineWidth=1.8;                     // heavy cable coiled over the bulkhead
+  ctx.beginPath(); ctx.moveTo(-6,-HH-14); ctx.quadraticCurveTo(-2,-HH-20,-4,-HH-12); ctx.stroke();
+  // short blacked-out hood with scoop, then the near-vertical grille face
+  ctx.fillStyle='#181a20'; ctx.fillRect(32,-HH-11,26,11);
+  ctx.fillStyle='#0b0c10'; ctx.fillRect(38,-HH-11,13,4);
+  ctx.fillStyle='#060709'; ctx.fillRect(40,-HH-7,9,2);
+  ctx.fillStyle='#0c0d12'; ctx.fillRect(56,-HH-9,6,9);              // upright grille face
+  ctx.fillStyle='#8d95b8'; ctx.fillRect(57,-HH-7.5,4,1.4);          // twin chrome bars
+  ctx.fillStyle='#8d95b8'; ctx.fillRect(57,-HH-3.5,4,1.4);
+  // single cab — compact, tall, steep-angled: the X-series stance
+  ctx.fillStyle='#16181f';
+  ctx.beginPath();
+  ctx.moveTo(-5,-HH); ctx.lineTo(-3,-HH-27); ctx.lineTo(18,-HH-27); ctx.lineTo(31,-HH-10); ctx.lineTo(34,-HH);
+  ctx.closePath(); ctx.fill(); ctx.strokeStyle='#03040a'; ctx.lineWidth=2; ctx.stroke();
+  ctx.strokeStyle='rgba(255,255,255,0.16)'; ctx.lineWidth=1.6;      // chrome window surround
+  ctx.beginPath(); ctx.moveTo(-2,-HH-25); ctx.lineTo(17,-HH-25); ctx.stroke();
+  // glass
+  const sg=ctx.createLinearGradient(0,-HH-24,0,-HH);
+  sg.addColorStop(0,'#9fd8ff'); sg.addColorStop(1,'#33507a');
+  ctx.fillStyle=sg;
+  ctx.beginPath(); ctx.moveTo(1,-HH-5); ctx.lineTo(2,-HH-23); ctx.lineTo(16,-HH-23); ctx.lineTo(28,-HH-10); ctx.lineTo(29,-HH-5); ctx.closePath(); ctx.fill();
+  // driver — not a kid in a helmet, just a kid in a puffer vest
+  ctx.fillStyle='#3a3f52'; ctx.fillRect(6,-HH-11,9,7);
+  ctx.fillStyle='#8a5a3b'; ctx.beginPath(); ctx.arc(9,-HH-13.5,4.2,0,7); ctx.fill();
+  ctx.fillStyle='#c96f3f'; ctx.fillRect(5,-HH-17.5,8,2.6);          // messy hair over the helmet line
+  // light bar with alternating flashers
+  ctx.fillStyle='#15161d'; ctx.fillRect(-3,-HH-34,24,7);
+  ctx.fillStyle='#0a0b0f'; ctx.fillRect(-5,-HH-28,3,5); ctx.fillRect(19,-HH-28,3,5);
+  for(let i=0;i<3;i++){
+    const on=Math.sin(W.time*13+i*2.1)>0;
+    ctx.fillStyle=on ? (i===1?'#ff4530':'#ffb020') : '#3a2c14';
+    ctx.fillRect(0+i*7,-HH-32.5,5,4);
+  }
+  // whip antenna off the bed
+  ctx.strokeStyle='#2b2e3a'; ctx.lineWidth=1.6;
+  ctx.beginPath(); ctx.moveTo(-HW+7,-HH-15);
+  ctx.quadraticCurveTo(-HW-6,-HH-33,-HW-3+3*Math.sin(W.time*7),-HH-46); ctx.stroke();
+  ctx.fillStyle='#ff5a2a'; ctx.beginPath(); ctx.arc(-HW-3+3*Math.sin(W.time*7),-HH-46,1.8,0,7); ctx.fill();
+  // brush guard + 80s sealed-beam pair (rectangles, not round lamps)
+  ctx.strokeStyle='#0b0c10'; ctx.lineWidth=4; ctx.lineCap='round';
+  ctx.beginPath(); ctx.moveTo(HW-9,-HH+3); ctx.lineTo(HW+8,-HH-1); ctx.lineTo(HW+8,-HH-13); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(HW+8,-HH-1); ctx.lineTo(HW-9,-HH-9); ctx.stroke();
+  ctx.fillStyle='#ffefb0'; ctx.fillRect(HW+1,-HH-9,6,4.5);           // sealed beams, mounted proud of the guard so they read
+  ctx.fillStyle='#ffefb0'; ctx.fillRect(HW+1,-HH-3.5,6,4.5);
+  ctx.fillStyle='#ffd75e'; ctx.fillRect(HW+1,-HH+2,6,2.6);           // amber corner marker
+  // bumpers, rock slider, tail lamp
+  ctx.fillStyle='#2c2f45'; ctx.fillRect(HW-2,-2,8,12); ctx.fillRect(-HW-5,0,8,12);
+  ctx.fillStyle='#6a7188'; ctx.fillRect(HW-2,-2,8,1.6); ctx.fillRect(-HW-5,-0.4,8,1.4);   // chrome bumper glints
+  ctx.fillStyle='#0f1117'; ctx.fillRect(-HW+6,HH+1,HW*2-12,4);
+  ctx.fillStyle='#ff4436'; ctx.fillRect(-HW,-HH+3,3,6);
+  // the plate (rear bumper) — small, for those who know
+  ctx.fillStyle='#e7d24f'; ctx.fillRect(-HW-14,0,14,6.5);
+  ctx.strokeStyle='#0a0b12'; ctx.lineWidth=0.8; ctx.strokeRect(-HW-14,0,14,6.5);
+  ctx.fillStyle='#1a1b26'; ctx.font='700 3.2px ui-monospace, Menlo, monospace'; ctx.textAlign='left';
+  ctx.fillText('OUTATIME', -HW-13.3, 4.6);
+  ctx.restore();
+  // ---- suspension overlay drawn ON TOP of everything so it always reads ----
+  for(const wl of W.wheels){
+    const A=wheelAnchor(wl);
+    const ax=A.x-camX, ay=A.y-camY+VH/2;
+    const wx=wl.x-camX, wy=wl.y-camY+VH/2;
+    const dx=wx-ax, dy=wy-ay, ln=Math.hypot(dx,dy)||1;
+    const ux=-dy/ln, uy=dx/ln;
+    ctx.lineCap='round';
+    ctx.strokeStyle='#4a5170'; ctx.lineWidth=6;                      // control arm
+    ctx.beginPath(); ctx.moveTo(ax,ay); ctx.lineTo(wx,wy); ctx.stroke();
+    ctx.strokeStyle='#d7def7'; ctx.lineWidth=2.8;                    // coil spring
+    ctx.beginPath();
+    const t0=0.42, t1=0.96;
+    ctx.moveTo(lerp(ax,wx,t0)+ux*7, lerp(ay,wy,t0)+uy*7);
+    for(let i=0;i<=8;i++){
+      const t=lerp(t0,t1,i/8);
+      ctx.lineTo(lerp(ax,wx,t)+ux*(7+(i%2?6:-6)), lerp(ay,wy,t)+uy*(7+(i%2?6:-6)));
+    }
+    ctx.stroke();
+    ctx.strokeStyle='#e8b23e'; ctx.lineWidth=5.5;                    // damper
+    ctx.beginPath(); ctx.moveTo(lerp(ax,wx,0.40)+ux*15, lerp(ay,wy,0.40)+uy*15);
+    ctx.lineTo(lerp(ax,wx,0.66)+ux*15, lerp(ay,wy,0.66)+uy*15); ctx.stroke();
+    ctx.fillStyle='#9aa0c0';                                         // frame mount
+    ctx.beginPath(); ctx.arc(ax,ay,4.2,0,7); ctx.fill();
+    ctx.fillStyle='#2a2e3d';
+    ctx.beginPath(); ctx.arc(ax,ay,2,0,7); ctx.fill();
+  }
+}
+
+/* debug/test hook */
+window.VR={ W, keys, newLevel, groundAtX, isPit, step, render, startGame };
+</script>
+</body>
+</html>
+

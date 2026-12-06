@@ -1,0 +1,2433 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#070b21">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href='data:application/manifest+json,{"name":"SLEIGHER%20%E2%80%94%20Reign%20in%20Snow","short_name":"SLEIGHER","display":"fullscreen","display_override":["fullscreen","standalone"],"background_color":"%23070b21","theme_color":"%23070b21","start_url":".","orientation":"any"}'>
+<title>SLEIGHER — Reign in Snow</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#070b21;font-family:ui-rounded,"Segoe UI",system-ui,sans-serif}
+  canvas{display:block;touch-action:none;-webkit-touch-callout:none}
+  body{margin:0;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+  #tcpad{position:fixed;left:18px;bottom:20px;width:136px;height:136px;border-radius:50%;display:none;z-index:6;
+    background:radial-gradient(circle at 50% 45%, #ffffff26, #ffffff0d 70%);border:2px solid #ffffff38;
+    pointer-events:auto;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+  #tknob{position:absolute;left:50%;top:50%;width:60px;height:60px;margin:-30px 0 0 -30px;border-radius:50%;
+    background:radial-gradient(circle at 40% 35%, #ffffffd8, #b9c6dd 75%);box-shadow:0 3px 10px #0008;pointer-events:none}
+  #tcdrop{position:fixed;right:18px;bottom:44px;width:92px;height:92px;border-radius:50%;display:none;z-index:6;
+    border:2px solid #ffd23d66;background:radial-gradient(circle at 42% 36%, #e63946, #8f0f22 78%);color:#fff;font-size:34px;line-height:1;
+    pointer-events:auto;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
+    align-items:center;justify-content:center;flex-direction:column;padding:0}
+  #tcdrop span{font-size:10px;letter-spacing:2px;font-weight:700;margin-top:3px}
+  #tcdrop:active{transform:scale(.94)}
+  #instchip{position:fixed;left:12px;top:10px;z-index:8;display:none;border:1.5px solid #7dd3fc88;border-radius:8px;
+    background:#0b1230d9;color:#9be1ff;font:700 12px system-ui;padding:7px 11px;letter-spacing:.5px;cursor:pointer}
+  #inst{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:9;display:none;width:min(420px,88vw);
+    background:#0b1230f2;border:2px solid #7dd3fc77;border-radius:14px;padding:18px 20px 16px;color:#e8ecf8;
+    font:15px/1.5 system-ui;text-align:left;box-shadow:0 10px 40px #000c}
+  #inst h3{margin:0 0 8px;font-size:17px;color:#ffd23d;letter-spacing:.5px}
+  #inst ol{margin:6px 0 10px;padding-left:22px}
+  #inst .sub{color:#9fb0d8;font-size:12.5px;margin:2px 0 12px}
+  #inst .btns{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}
+  #inst button{border-radius:9px;padding:9px 14px;font:700 13px system-ui;cursor:pointer;border:1.5px solid transparent}
+  #inst .go{background:#ffd23d;color:#20150a}
+  #inst .no{background:transparent;border:1.5px solid #ffffff33;color:#8fa0c8}
+  @media (pointer:coarse){#tcpad{display:block}#tcdrop{display:flex}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="tcpad"><div id="tknob"></div></div>
+<button id="tcdrop">🎁<span>DROP</span></button>
+<button id="instchip">⬇ INSTALL APP</button>
+<div id="inst"></div>
+<script>
+"use strict";
+(() => {
+const cvs = document.getElementById('c');
+const ctx = cvs.getContext('2d');
+const TAU = Math.PI * 2;
+let W = 800, H = 600, DPR = 1, groundY = 500, wScale = 1;
+
+function resize(){
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  W = window.innerWidth; H = window.innerHeight;
+  cvs.width = Math.round(W * DPR); cvs.height = Math.round(H * DPR);
+  cvs.style.width = W + 'px'; cvs.style.height = H + 'px';
+  groundY = H - 56;
+  wScale = clamp(H / 720, 0.58, 1);   // shrink the world on short (landscape-phone) viewports
+  window.TUTBTN = tutBtnRect(W, H);   // live before the first painted frame
+  if (G && G.sleigh) G.sleigh.y = clamp(G.sleigh.y, 70, groundY - 20);
+}
+window.addEventListener('resize', resize);
+
+function mulberry32(a){
+  return function(){
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const clamp = (v,a,b)=>v<a?a:(v>b?b:v);
+const lerp = (a,b,t)=>a+(b-a)*t;
+const SPAWN_DX = 8;
+
+const CONFIG = {
+  g: 900, vyMax: 250, vyAcc: 620,
+  coneSlack: 0.82, famSlack: 2.05,
+  spiritMiss: 8, spiritSkip: 4, spiritDeliver: 5,
+  wantedPerMiss: 8, wantedDecay: 0.2, hitsMax: 20,   // −1% per 5 s = 0.2%/s
+  famFull: 10, famPartial: 5, passLine: 60,
+  sleighHitR: 14,
+};
+const LEVEL_NAMES = ['REIGN IN SNOW','RAINING GIFTS','SOUTH OF CHRISTMAS','MANDATORY DELIVERY','SEASONS IN THE ABYSNOW','WARM ENSEMBLE','UNDISPUTED ALTITUDE','FLY BY THE SLEIGH'];
+function levelCfg(n){
+  const ceilT = 70 + 165*wScale, ceilS = 70 + 180*wScale, ceilTree = 70 + 160*wScale;   // min y of tower / skyscraper / tree tops — keeps an air lane above the skyline
+  const towerTop = Math.max(ceilT, groundY - (300 + 55*n) * wScale);
+  const skyTop   = Math.max(ceilS, groundY - (480 + 80*n) * wScale);
+  return {
+    bag: Math.min(30, 20 + 2*(n-1)),
+    speed: 160 + 9*(n-1),
+    windMax: Math.min(70, 22 + 6*n),
+    gapMin: Math.max(340, 400 - 8*(n-1)), gapRange: 230,
+    treeP: Math.min(0.40, 0.08 + 0.06*n),
+    towerP: n >= 2 ? Math.min(0.28, 0.04 + 0.05*n) : 0,
+    skyP:  n >= 3 ? Math.min(0.22, 0.02 + 0.05*n) : 0,
+    mult:  Math.min(0.26, 0.07 + 0.03*n),
+    planeP: n<=1 ? 0.32 : Math.min(0.66, 0.20 + 0.12*n),
+    towerTop: clamp(towerTop, ceilT, groundY - 150*wScale),
+    skyTop:   clamp(skyTop,   ceilS, groundY - 230*wScale),
+    ceilTree,
+    name: LEVEL_NAMES[(n-1) % LEVEL_NAMES.length] + (n > LEVEL_NAMES.length ? ' — VOL. ' + Math.ceil(n / LEVEL_NAMES.length) : ''),
+  };
+}
+
+const GIFTS = [
+  {e:'🛹', name:'Skateboard',      zone:'yard',    r:34},
+  {e:'🎮', name:'Game Console',    zone:'chimney', r:15},
+  {e:'📚', name:'Book Set',        zone:'chimney', r:15},
+  {e:'🧸', name:'Teddy Bear',      zone:'chimney', r:16},
+  {e:'🚙', name:'Toy Car',         zone:'chimney', r:15},
+  {e:'🤸', name:'Trampoline',      zone:'yard',    r:40},
+  {e:'🚲', name:'BMX Bike',        zone:'yard',    r:34},
+  {e:'🎿', name:'Ski Gear',        zone:'yard',    r:34},
+  {e:'🏀', name:'Basketball Hoop', zone:'yard',    r:32},
+  {e:'🧥', name:'Winter Coat',     zone:'door',    r:24},
+  {e:'🧦', name:'Cozy Socks',      zone:'chimney', r:15},
+  {e:'🧱', name:'Block Tower',     zone:'door',    r:24},
+  {e:'🍬', name:'Candy Canes',     zone:'door',    r:22},
+  {e:'🎧', name:'Headphones',      zone:'chimney', r:15},
+  {e:'🛸', name:'Toy Drone',       zone:'yard',    r:34},
+];
+const WALL_COLS = ['#8e3b34','#2e6b49','#33507f','#7d5430','#5c4386','#9c6b2f'];
+const ROOF_COLS = ['#571f1c','#1e4632','#22345a','#4d3319','#3c2b5e','#61421b'];
+
+const SND = {
+  ac:null, muted:false, master:null, musGain:null, nextNote:0, melodyI:0, timer:null,
+  ensure(){
+    if (!this.ac){
+      try{
+        this.ac = new (window.AudioContext||window.webkitAudioContext)();
+        this.master = this.ac.createGain(); this.master.gain.value = 0.5; this.master.connect(this.ac.destination);
+        this.musGain = this.ac.createGain(); this.musGain.gain.value = 0.16; this.musGain.connect(this.master);
+      }catch(e){ return; }
+    }
+    if (this.ac.state === 'suspended') this.ac.resume();
+  },
+  tone(f0, f1, dur, type, vol, dest){
+    if (!this.ac || this.muted) return;
+    const t = this.ac.currentTime, o = this.ac.createOscillator(), g = this.ac.createGain();
+    o.type = type || 'sine'; o.frequency.setValueAtTime(f0, t);
+    if (f1) o.frequency.exponentialRampToValueAtTime(Math.max(20,f1), t + dur);
+    g.gain.setValueAtTime(vol || 0.2, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(dest || this.master); o.start(t); o.stop(t + dur + 0.05);
+  },
+  noise(dur, cutFrom, cutTo, vol){
+    if (!this.ac || this.muted) return;
+    const t = this.ac.currentTime, n = Math.floor(this.ac.sampleRate * dur);
+    const buf = this.ac.createBuffer(1, n, this.ac.sampleRate), d = buf.getChannelData(0);
+    for (let i=0;i<n;i++) d[i] = Math.random()*2-1;
+    const src = this.ac.createBufferSource(); src.buffer = buf;
+    const f = this.ac.createBiquadFilter(); f.type='lowpass';
+    f.frequency.setValueAtTime(cutFrom, t); f.frequency.exponentialRampToValueAtTime(Math.max(40,cutTo), t+dur);
+    const g = this.ac.createGain(); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t+dur);
+    src.connect(f); f.connect(g); g.connect(this.master); src.start(t);
+  },
+  whoosh(){ this.tone(560, 160, 0.28, 'triangle', 0.12); },
+  deliver(perfect){
+    this.tone(659,0,0.16,'sine',0.16); setTimeout(()=>this.tone(784,0,0.16,'sine',0.16),90);
+    setTimeout(()=>this.tone(1046,0,0.3,'sine',0.18),180);
+    if (perfect) setTimeout(()=>this.tone(1318,0,0.4,'sine',0.15),270);
+  },
+  famJingle(){ [659,784,988,1318].forEach((f,i)=>setTimeout(()=>this.tone(f,0,0.35,'sine',0.18),i*110)); },
+  skipSnd(){ this.tone(320,170,0.22,'square',0.09); },
+  levelClear(){ [523,659,784,1046,1318].forEach((f,i)=>setTimeout(()=>this.tone(f,0,0.4,'triangle',0.16),i*120)); },
+  crash(){ this.noise(0.35, 900, 120, 0.4); this.tone(95, 45, 0.4, 'square', 0.16); },
+  boom(){ this.noise(1.4, 3000, 70, 0.6); this.tone(150, 25, 1.2, 'sawtooth', 0.3); },
+  startMusic(){
+    if (this.timer || !this.ac) return;
+    const N = {E4:329.63,G4:392,C4:261.63,D4:293.66,F4:349.23,A4:440,G3:196};
+    const mel = [
+      ['E4',1],['E4',1],['E4',2], ['E4',1],['E4',1],['E4',2], ['E4',1],['G4',1],['C4',3],['D4',1],['E4',4],
+      ['F4',1],['F4',1],['F4',1],['F4',1],['F4',1],['E4',1],['E4',1],['E4',2], ['E4',1],['D4',1],['D4',1],['E4',1],['D4',2],['G4',2],
+      ['D4',1],['D4',1],['E4',1],['D4',1],['F4',1],['E4',6],[null,2]];
+    const eighth = 0.215;
+    const tick = () => {
+      if (!this.ac) return;
+      while (this.nextNote < this.ac.currentTime + 0.4){
+        const [n, beats] = mel[this.melodyI % mel.length];
+        const dur = beats * eighth;
+        if (n && !this.muted){
+          const o = this.ac.createOscillator(), g = this.ac.createGain();
+          o.type = 'triangle'; o.frequency.value = N[n];
+          g.gain.setValueAtTime(0.0001, this.nextNote);
+          g.gain.exponentialRampToValueAtTime(0.9, this.nextNote + 0.02);
+          g.gain.exponentialRampToValueAtTime(0.0001, this.nextNote + dur*0.92);
+          o.connect(g); g.connect(this.musGain); o.start(this.nextNote); o.stop(this.nextNote + dur);
+        }
+        this.nextNote += dur; this.melodyI++;
+      }
+    };
+    this.nextNote = this.ac.currentTime + 0.1;
+    this.timer = setInterval(tick, 110);
+  },
+  stopMusic(){ if (this.timer){ clearInterval(this.timer); this.timer = null; } },
+};
+['pointerdown','mousedown','touchstart','keydown'].forEach(ev=>
+  window.addEventListener(ev, ()=>{ SND.ensure(); if (G && (G.phase==='play')) SND.startMusic(); }, {capture:true, passive:true}));
+// ---------- Game state ----------
+let G = null;
+let particles = [], floats = [], snow = [];
+let deliveredVis = [];
+
+function newHouse(x, rng){
+  const w = (110 + rng()*70) * wScale, h0 = (92 + rng()*62) * wScale, rf0 = (46 + rng()*30) * wScale;
+  const f = clamp((groundY - 162 * wScale) / (h0 + rf0), 0.45, 1);
+  const h = h0 * f, roofH = rf0 * f;
+  const style = Math.floor(rng()*WALL_COLS.length);
+  return {
+    kind:'house', x, w, h, roofH,
+    wall: WALL_COLS[style], roof: ROOF_COLS[style],
+    chOff: 0.24 + rng()*0.28,
+    resolved: null, fam: null, cracks: [], smokeT: 0,
+    winLit: 0.5 + rng()*0.5,
+    yardTree: rng() < 0.6, treeX: x - 104 - rng()*30,
+    porchLamp: rng() < 0.8,
+    deco: mkDeco(rng), bonus: false,
+  };
+}
+function mkDeco(rng){
+  if (rng() < 0.2) return null;                                  // one in five keeps the scrooge look
+  const kind = rng();
+  return {
+    lights: kind < 0.34 ? 'white' : kind < 0.72 ? 'multi' : null,
+    density: 0.55 + rng()*0.45,
+    wreath: rng() < 0.55,
+    snowmen: rng() < 0.45 ? 1 + Math.floor(rng()*2) : 0,
+    reindeer: rng() < 0.35 ? 1 + Math.floor(rng()*2) : 0,
+    ph: rng()*6.283,
+    snowX: Array.from({length:4}, () => 0.08 + rng()*0.78),
+    reinX: Array.from({length:3}, () => 0.1 + rng()*0.8),
+  };
+}
+function decorateHome(h){                                       // the promised reward for a bonus home
+  if (!h.deco) h.deco = { lights:'multi', density:1, wreath:true, snowmen:2, reindeer:1, ph:1.2,
+                          snowX:[0.15,0.4,0.62,0.85], reinX:[0.25,0.7,0.5] };
+  h.deco.lights = h.deco.lights || 'multi';
+  h.deco.density = 1; h.deco.wreath = true;
+  h.deco.snowmen = Math.max(h.deco.snowmen, 2); h.deco.reindeer = Math.max(h.deco.reindeer, 1);
+  h.decoFull = true;
+}
+function newObstacle(type, x, cfg, rng){
+  if (type === 'tree'){
+    const top = Math.max(70 + 160*wScale, groundY - (280 + rng()*160) * wScale), w = (92 + rng()*48) * wScale;
+    return { kind:'obstacle', type:'tree', x, w, topY: top, h: groundY - top,
+             hitX1: x - w*0.22, hitX2: x + w*0.22, hitTop: top + 22, seed: rng() };
+  }
+  if (type === 'tower'){
+    const topY = cfg.towerTop + rng()*40;
+    return { kind:'obstacle', type:'tower', x, w: 34 * wScale, topY, h: groundY - topY,
+             hitX1: x - 7, hitX2: x + 7, hitTop: topY, seed: rng() };
+  }
+  // skyscraper
+  const w = (90 + rng()*46) * wScale, topY = cfg.skyTop + rng()*60 * wScale;
+  return { kind:'obstacle', type:'sky', x: x - w/2, w, topY, h: groundY - topY,
+           hitX1: x - w/2 + 5, hitX2: x + w/2 - 5, hitTop: topY, seed: rng() };
+}
+function apexX(h){ return h.x + h.w/2; }
+function roofYAt(h, x){
+  const ax = apexX(h), eave = h.w/2 + 8, d = Math.abs(x - ax);
+  if (d > eave) return null;
+  return groundY - h.h - h.roofH * (1 - d/eave);
+}
+function chimneyX(h){ return h.x + h.chOff * h.w; }
+function chimneyTopY(h){ return roofYAt(h, chimneyX(h)) - 22; }
+function zonePos(h, zone){
+  if (zone === 'chimney') return { x: chimneyX(h), y: chimneyTopY(h) };
+  if (zone === 'door')    return { x: h.x + h.w + 72 * wScale, y: groundY };
+  return { x: h.x - 48 * wScale, y: groundY };
+}
+const OB_LABEL = { tree:'A PINE TREE', tower:'A CELL TOWER', sky:'A SKYSCRAPER' };
+const OB_CRASH = { tree:'LOST IN A PINE', tower:'SNAPPED THE ANTENNA', sky:'CRASHED ON A SKYSCRAPER' };
+
+function structSurfaceAt(x){   // lowest (max y) safe surface for the sleigh at world x
+  let surf = groundY + 400;
+  for (const h of G.houses){
+    if (x < h.x - 12 || x > h.x + h.w + 12) continue;
+    const ry = roofYAt(h, x);
+    if (ry !== null) surf = Math.min(surf, ry);
+    if (x >= h.x && x <= h.x + h.w) surf = Math.min(surf, groundY - h.h);
+  }
+  for (const o of G.obstacles){
+    if (x >= o.hitX1 && x <= o.hitX2) surf = Math.min(surf, o.hitTop);
+  }
+  return surf;
+}
+
+function startLevel(n, spiritVal, keepScore){
+  const rng = mulberry32(((G ? G.baseSeed : (Math.random()*1e9)|0) ^ (n * 7919)) >>> 0);
+  const cfg = levelCfg(n);
+  const prev = G;
+  G = {
+    baseSeed: prev ? prev.baseSeed : ((Math.random()*1e9)|0),
+    rng, seed: (prev ? prev.baseSeed : 0) ^ (n * 7919),
+    phase:'play', paused:false, t:0, t2: prev && Number.isFinite(prev.t2) ? prev.t2 : 0, level:n, cfg,
+    camX: 0,
+    sleigh: { x: 0, y: H*0.32, vy: 0, tilt: 0 },
+    vx: cfg.speed, wind: (rng()*2 - 1) * cfg.windMax,
+    houses: [], obstacles: [], genUpTo: 620,
+    target: null, gift: null, queue: null, fam: null,
+    fallings: [],
+    bagLeft: cfg.bag,
+    spirit: spiritVal, levelStartSpirit: spiritVal, score: keepScore || 0,
+    delivered: (prev && prev.delivered) || 0, misses: (prev && prev.misses) || 0,
+    skips: (prev && prev.skips) || 0,
+    streak: 0, bestStreak: (prev && prev.bestStreak) || 0,
+    shake: 0, flash: 0, redFlash: 0, doomedT: 0, boomT: 0, crashCause: null,
+    deer: null, crashSite: null, bannerT: 0, winNull: null, spdMul: 1, spdTgt: 1,
+    cars: [], carBag: [],
+    wanted: 0, hits: 0, pursuit: [], shots: [], hitCd: 0,
+    planes: [], lastPlaneX: 0, tut: null, gotSpiritAward: false,
+  };
+  G.vx = G.cfg.speed;
+  genStructures(2800);
+  const cand = G.houses.filter(hh => hh.x > 1800 && hh.x < 9000);
+  const bh = cand.length ? cand[Math.floor(rng()*cand.length)] : (G.houses[0] || null);
+  if (bh){ bh.bonus = true; if (!bh.deco) bh.deco = mkDeco(rng) || { lights:'multi', density:0.8, wreath:true, snowmen:1, reindeer:0, ph:0, snowX:[0.2,0.5,0.8,0.35], reinX:[0.3,0.6,0.45] }; }
+  G.gotSpiritAward = false;
+  pickTarget();
+  particles = []; floats = []; deliveredVis = [];
+  G.bannerT = G.t;
+}
+function startRun(){
+  G = null;
+  startLevel(1, 100, 0);
+}
+
+// ---------- TRAINING SCHOOL (tutorial level, chosen from the menu) ----------
+const tutIsMobile = () => !!(window.__TUT_FORCE_COARSE || (window.matchMedia && window.matchMedia('(pointer:coarse)').matches) || (navigator.userAgentData && navigator.userAgentData.mobile));
+const TUT = { FLY:0, DROP:1, SPD:2, AIR:3, GND:4, WANT:5, DONE:6 };
+const TUT_MSG = [
+  ['WELCOME ABOARD', () => tutIsMobile() ? 'tilt the thumb pad on your LEFT screen side up/down to fly \u2014 first lesson coming up\u2026'
+                                    : 'press \u25B2/\u25BC (or W/S) to climb and dive \u2014 first lesson coming up\u2026'],
+  ['YOUR FIRST DROP', () => tutIsMobile() ? 'watch the cone \u2014 tap the DROP button on your RIGHT when the sleigh is inside it'
+                                    : 'watch the cone \u2014 press SPACE to release when the sleigh is inside it'],
+  ['TRICKY DROP \u2014 SLOW & DOUBLE', () => tutIsMobile() ? 'press LEFT on the pad to halve speed (1.5s) \u00B7 slower = wider cones \u00B7 TWO gifts here: drop in BOTH gold cones, each stays live while it\u2019s ahead of you'
+                                    : 'press \u25C0 (or A) to halve speed over 1.5s \u00B7 slower = wider cones \u00B7 TWO gifts here: drop in BOTH gold cones, each stays live while it\u2019s ahead of you'],
+  ['DODGE THE AIR TRAFFIC', 'traffic crosses at YOUR altitude \u2014 climb or dive EARLY and hold it'],
+  ['ROOFS AND POLES', 'climb over pines and towers; the high lane is yours \u2014 no touching'],
+  ['THE LAW', 'drop SHORT on the house ahead, on purpose \u2014 a miss damages the home and wakes the locals'],
+];
+window.TUTBTN = null;
+function startTutorial(){
+  SND.ensure();
+  startLevel(1, 100, 0);
+  G.tut = { stage: TUT.FLY, t: 0, retry: false, endX: 0, spawned: 0, missT: undefined };
+  G.cfg = Object.assign({}, G.cfg, { mult: 0, planeP: 0, gapMin: 2000, gapRange: 0 });
+  tutStage(TUT.FLY, 'TRAINING SCHOOL \u2014 listen to the banner at the bottom');
+  SND.startMusic();
+}
+function tutClearWorld(){
+  G.houses.length = 0; G.obstacles.length = 0; G.planes.length = 0;
+  G.pursuit.length = 0; G.shots.length = 0; G.fallings.length = 0;
+  G.target = null; G.gift = null; G.queue = null; G.fam = null;
+  G.bagLeft = 0; G.wanted = 0; G.hits = 0;
+  G.sleigh.vy = 0; G.sleigh.y = 150;
+  G.camX = G.sleigh.x - 260; G.genUpTo = G.sleigh.x + 3400;
+}
+function tutHouseAt(x){ const h = newHouse(x, G.rng); h.resolved = null; G.houses.push(h); return h; }
+function tutStage(n, note){
+  const T = G.tut;
+  const wasRetry = T.retry; T.retry = false;
+  tutClearWorld();
+  T.stage = n; T.t = 0; T.spawned = 0;
+  G.spirit = 100;
+  if (n === TUT.DROP || n === TUT.WANT){ T.forceFam = 0; G.bagLeft = 1; tutHouseAt(G.sleigh.x + 810); }
+  if (n === TUT.SPD){ T.forceFam = 2; T.slowed = false; T.hinted = false; G.bagLeft = 2; tutHouseAt(G.sleigh.x + 810); }
+  if (n === TUT.GND){
+    const kinds = ['tree','tower','tree','sky','tree','tower','sky','tree'];
+    let ox = G.sleigh.x + 780;
+    for (const k of kinds){ G.obstacles.push(newObstacle(k, ox, G.cfg, G.rng)); ox += 470 + G.rng()*130; }
+    T.endX = ox + 380;
+  }
+  if (wasRetry) floats.push({x: G.sleigh.x + 70, y: G.sleigh.y - 60, txt: 'TRY AGAIN', col: '#ffb06e', t: 0});
+}
+function tutAirSpawn(){
+  const k = G.rng() < 0.5 ? 'heli' : 'jet', A = AIRC[k];
+  const by = Math.max(100*wScale, Math.min(270*wScale, G.sleigh.y + (G.rng()*2 - 1) * 14));
+  G.planes.push({ x: G.sleigh.x + 1500, by, y: by, dir: -1, kind: k,
+    spd: Math.max(170, G.cfg.speed * A.spdF * 0.9), ph: G.rng()*7 });
+}
+function tutStep(dt){
+  const T = G.tut; if (!T) return;
+  T.t += dt;
+  if (T.stage !== TUT.DONE) G.spirit = Math.max(G.spirit, 80);
+  if (T.stage === TUT.FLY && T.t > 4.5) tutStage(TUT.DROP, 'A HOME UP AHEAD \u2014 read the cone, drop in the zone');
+  else if (T.stage === TUT.SPD){
+    if (G.vx < 0.75 * Math.min(340, G.cfg.speed + G.delivered * 2.4)) T.slowed = true;
+  }
+  else if (T.stage === TUT.AIR){
+    if (T.t < 13 && G.planes.length < 2 && T.t > T.spawned){ tutAirSpawn(); T.spawned += 2.2; }
+    if (T.t >= 16 && !G.planes.some(p => p.x > G.sleigh.x - 120 && p.x < G.sleigh.x + 650)) tutStage(TUT.GND, 'now the ground \u2014 climb over everything');
+  }
+  else if (T.stage === TUT.GND && G.sleigh.x > T.endX) tutStage(TUT.WANT, 'one last thing \u2014 what happens when you miss');
+  else if (T.stage === TUT.WANT){
+    if (T.missT !== undefined && T.t - T.missT > 11) tutStage(TUT.DONE);
+    else if (T.missT === undefined && T.t > 40) tutWantedDemo();     // never learned it by hand: show it
+    else if (T.missT === undefined && !G.target &&
+             !G.houses.some(h => !h.resolved && h.x + h.w > G.sleigh.x + 260)) tutStage(TUT.WANT);  // flew past the lesson: reset it
+  }
+}
+function tutWantedDemo(){
+  const h = G.target;
+  G.wanted = Math.min(100, G.wanted + CONFIG.wantedPerMiss);
+  if (h){ h.dmg = Math.min(3, (h.dmg || 0) + 1); h.dmgT = G.t; h.resolved = 'fail'; }
+  G.target = null; G.gift = null; G.queue = null;
+  floats.push({x: G.sleigh.x, y: G.sleigh.y - 66, txt: 'WANTED +' + CONFIG.wantedPerMiss + '%', col: '#ffd23d', t: 0});
+  SND.crash(); G.redFlash = 0.4;
+  G.tut.missT = G.tut.t;
+}
+function tutRetryDrop(){
+  const h = G.target;
+  SND.crash();
+  if (G.tut) G.tut.retry = true;   // renders the TRY AGAIN banner via tutStage + visible to tests
+  if (h){ h.resolved = null; h.fam = null; G.sleigh.x = Math.max(0, h.x - 1150); }
+  G.target = null; G.gift = null; G.queue = null; G.fam = null; G.fallings.length = 0;
+  G.bagLeft = (G.tut && G.tut.stage === TUT.SPD) ? 2 : 1; G.spirit = 100;
+  G.camX = G.sleigh.x - 260;
+  floats.push({x: G.sleigh.x + 70, y: G.sleigh.y - 60, txt: 'TRY AGAIN \u2014 RELEASE INSIDE THE CONE', col: '#ffb06e', t: 0});
+}
+function tutFinishToCampaign(){
+  SND.stopMusic();
+  G.tut = null;
+  startLevel(1, 100, 0);
+  SND.startMusic();
+}
+function drawTutBanner(){
+  const T = G.tut; if (!T) return;
+  ctx.save(); ctx.textAlign = 'center';
+  if (T.stage === TUT.DONE){
+    ctx.fillStyle = 'rgba(4,10,8,0.78)'; ctx.fillRect(0,0,W,H);
+    ctx.fillStyle = '#8dff8d'; ctx.font = 'bold 30px system-ui';
+    ctx.fillText('TRAINING COMPLETE \u2014 YOU\u2019RE READY', W/2, H*0.36);
+    ctx.fillStyle = '#cdd8ef';
+    fitText('You nailed the drop, dodged traffic, cleared the rooftops and watched the law cool off.', W/2, H*0.36+30, (p)=>p+'px system-ui', 15, Math.min(W-30, 900), 10);
+    fitText('In real levels: a miss is \u22128% spirit and +8% WANTED \u2014 it fades 1% every 5 seconds.', W/2, H*0.36+54, (p)=>p+'px system-ui', 15, Math.min(W-30, 900), 10);
+    ctx.fillStyle = Math.sin(G.t2*5) > 0 ? '#ffd23d' : '#fff'; ctx.font = 'bold 18px system-ui';
+    ctx.fillText('ENTER OR TAP \u2014 LEVEL 1: ' + levelCfg(1).name, W/2, H*0.62);
+    ctx.fillStyle = '#7a87ad'; ctx.font = '13px system-ui';
+    ctx.fillText('R \u2014 back to menu', W/2, H*0.62+26);
+    ctx.restore(); return;
+  }
+  const m = TUT_MSG[T.stage];
+  let sub = typeof m[1] === 'function' ? m[1]() : m[1];
+  if (T.stage === TUT.AIR) sub += ' \u00B7 ' + Math.max(0, Math.ceil(16 - T.t)) + 's';
+  if (T.stage === TUT.GND) sub += ' \u00B7 ' + Math.max(0, Math.round((T.endX - G.sleigh.x)/50)*50) + 'px to go';
+  if (T.stage === TUT.WANT && T.missT !== undefined) sub = 'WATCH the WANTED pill (right) cool off \u2014 the cruiser gives up';
+  const coarse = window.matchMedia && window.matchMedia('(pointer:coarse)').matches;
+  if (T.stage === TUT.SPD && T.slowed) sub += ' \u00B7 nice \u2014 hold it and drop twice';
+  const bw = Math.min(W - 20, 640);
+  ctx.font = '12.5px system-ui';
+  const bodyLines = wrapText(sub, bw - 26);
+  const bh = 42 + bodyLines.length * 16, bx = (W - bw)/2, by = H - bh - (coarse ? 176 : 16);
+  ctx.fillStyle = 'rgba(8,10,24,0.86)';
+  ctx.strokeStyle = '#ffd23d'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.rect(bx, by, bw, bh); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#ffd23d';
+  fitText('TRAINING ' + (T.stage+1) + '/' + TUT_MSG.length + ' \u2014 ' + m[0], W/2, by + 23, (p)=>'bold '+p+'px system-ui', 15, bw, 10);
+  ctx.fillStyle = '#cdd8ef'; ctx.font = '12.5px system-ui';
+  bodyLines.forEach((L, li) => ctx.fillText(L, W/2, by + 41 + li*16));
+  ctx.restore();
+}
+
+function genStructures(until){
+  let hx = G.genUpTo;
+  while (hx < until){
+    const hh = newHouse(hx, G.rng);
+    G.houses.push(hh);
+    const gap = G.cfg.gapMin + G.rng()*G.cfg.gapRange;
+    const nx = hx + hh.w + gap;
+    // obstacle placement in the gap, clear of door zone (right of house) & yard zone (left of next)
+    let ox = hh.x + hh.w + 90 + G.rng()*Math.max(40, gap - 200);
+    const oRoom = nx - 120 - ox;
+    if (oRoom > 30){
+      const roll = G.rng();
+      if (roll < G.cfg.skyP && gap > 430) G.obstacles.push(newObstacle('sky', ox + oRoom/2, G.cfg, G.rng));
+      else if (roll < G.cfg.skyP + G.cfg.towerP) G.obstacles.push(newObstacle('tower', ox + G.rng()*oRoom, G.cfg, G.rng));
+      else if (roll < G.cfg.skyP + G.cfg.towerP + G.cfg.treeP) G.obstacles.push(newObstacle('tree', ox + G.rng()*oRoom, G.cfg, G.rng));
+    }
+    // air traffic: sparse, never within ~1500px of the sleigh at spawn, never the same plane twice in a thin strip
+    if (hx + 1200 - G.lastPlaneX > 780 && G.rng() < G.cfg.planeP){
+      G.lastPlaneX = hx + 1200;
+      const same = G.rng() < 0.5;
+      const kroll = G.rng();
+      let kind = kroll < 0.30 ? 'heli' : kroll < 0.55 ? 'jet' : kroll < 0.80 ? 'liner' : 'jumbo';
+      if (kind === 'jumbo' && G.level < 2) kind = 'jet';   // jumbos only from level 2
+      const A = AIRC[kind];
+      // air traffic spawns AT the sleigh's own altitude (±16px), clamped to the
+      // clear lane so it never tunnels through towers — you MUST adjust to pass
+      const by = Math.max(100*wScale, Math.min(270*wScale, G.sleigh.y + (G.rng()*2 - 1) * 16));
+      G.planes.push({ x: same ? G.sleigh.x - 900 : Math.max(nx + 800, G.sleigh.x + 1500),
+        by, y: by, dir: same ? 1 : -1, kind, spd: G.cfg.speed * (same ? A.spdB : A.spdF), ph: G.rng()*7 });
+    }
+    hx = nx;
+  }
+  G.genUpTo = hx;
+}
+function ensureStructures(){
+  if (G.tut){ G.genUpTo = Math.max(G.genUpTo, G.camX + W + 1400); return; }
+  const need = G.camX + W + 900;
+  genStructures(need);
+  if (G.houses.length > 44) G.houses = G.houses.filter(h => h.x + h.w > G.camX - 800);
+  if (G.obstacles.length > 30) G.obstacles = G.obstacles.filter(o => o.x + o.w > G.camX - 800);
+}
+
+function pickTarget(){
+  if (G.bagLeft <= 0){ G.target = null; G.gift = null; G.queue = null; return; }
+  for (const h of G.houses){
+    if (h.resolved) continue;
+    const tx = Math.max(zonePos(h,'door').x, zonePos(h,'yard').x);
+    if (tx > G.sleigh.x + 260){
+      let n = 1;
+      if (G.bagLeft >= 2 && (h.bonus || G.rng() < G.cfg.mult)) n = h.bonus ? 3 : (G.rng() < 0.72 ? 2 : 3);
+      n = Math.min(n, G.bagLeft);
+      if (G.tut && G.tut.forceFam) n = Math.min(G.tut.forceFam, G.bagLeft);
+      const zones = ['chimney','door','yard'];
+      // pick n distinct zones ordered left-to-right by expected release point
+      for (let i = zones.length - 1; i > 0; i--){ const j = Math.floor(G.rng()*(i+1)); [zones[i],zones[j]] = [zones[j],zones[i]]; }
+      const zs = zones.slice(0, n);
+      const gy = G.sleigh.y + 22;
+      zs.sort((a,b) => {
+        const za = zonePos(h,a), zb = zonePos(h,b);
+        const da = Math.max(20, za.y - gy), db = Math.max(20, zb.y - gy);
+        return (za.x - G.vx*Math.sqrt(2*da/CONFIG.g)) - (zb.x - G.vx*Math.sqrt(2*db/CONFIG.g));
+      });
+      G.queue = zs.map(z => ({ gift: GIFTS[Math.floor(G.rng()*GIFTS.length)], zone: z }));
+      for (const q of G.queue) q.gift = GIFTS.find(g => g.zone === q.zone) || q.gift;
+      G.bagLeft -= n;
+      G.fam = n > 1 ? { total:n, signed:0, missed:0, done:0 } : null;
+      G.target = h; h.fam = G.fam;
+      G.gift = G.queue[0].gift;
+      return;
+    }
+  }
+  G.target = null; G.gift = null; G.queue = null;
+}
+
+// parabola ∩ segments honesty test. segs: {ax,ay,bx,by,nx,ny} outward normal
+function arcBlocked(x0, gy, vx, vy0, wv, g, t, segs){
+  const yb = gy + 12;
+  for (const s of segs){
+    const A2 = 0.5*(s.nx*wv + s.ny*g);
+    const B2 = s.nx*vx + s.ny*vy0;
+    const C2 = s.nx*(x0 - s.ax) + s.ny*(yb - s.ay);
+    let roots = [];
+    if (Math.abs(A2) < 1e-9){ if (Math.abs(B2) > 1e-12) roots.push(-C2/B2); }
+    else {
+      const disc = B2*B2 - 4*A2*C2;
+      if (disc >= 0){ const sq = Math.sqrt(disc); roots.push((-B2 - sq)/(2*A2), (-B2 + sq)/(2*A2)); }
+    }
+    const dx = s.bx - s.ax, dy = s.by - s.ay, len2 = dx*dx + dy*dy;
+    for (const tau of roots){
+      if (tau <= 0 || tau >= t) continue;
+      if (2*A2*tau + B2 >= -1e-9) continue;     // must cross +→− (into the surface)
+      const px = x0 + vx*tau + 0.5*wv*tau*tau;
+      const py = yb + vy0*tau + 0.5*g*tau*tau;
+      const sParam = ((px - s.ax)*dx + (py - s.ay)*dy) / len2;
+      if (sParam >= -0.01 && sParam <= 1.01) return true;
+    }
+  }
+  return false;
+}
+function wrapText(txt, maxW){                                 // greedy word-wrap under the current font
+  const words = txt.split(' '), out = [];
+  let cur = '';
+  for (const wd of words){
+    const t = cur ? cur + ' ' + wd : wd;
+    if (ctx.measureText(t).width > maxW && cur){ out.push(cur); cur = wd; }
+    else cur = t;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+function fitText(txt, cx, y, fontFmt, px0, maxW, pxMin){   // fontFmt(px) -> font string; shrinks until the line fits
+  let px = px0;
+  ctx.font = fontFmt(px);
+  while (px > pxMin && ctx.measureText(txt).width > maxW - 16){ px -= 0.5; ctx.font = fontFmt(px); }
+  ctx.fillText(txt, cx, y);
+  return px;
+}
+function structSegs(skipHouse){
+  const segs = [];
+  for (const h of G.houses){
+    if (h === skipHouse) continue;
+    const wl = h.x - 8, wr = h.x + h.w + 8, wt = groundY - h.h;
+    const ax = h.x + h.w/2, apexY = wt - h.roofH;
+    let dx = ax - wl, dy = apexY - wt; segs.push({ax:wl, ay:wt, bx:ax, by:apexY, nx:dy, ny:-dx});
+    dx = wr - ax; dy = wt - apexY;       segs.push({ax:ax, ay:apexY, bx:wr, by:wt, nx:dy, ny:-dx});
+  }
+  for (const o of G.obstacles){
+    const x1 = o.hitX1, x2 = o.hitX2, ty = o.hitTop;
+    segs.push({ax:x1, ay:ty, bx:x2, by:ty, nx:0, ny:-1});
+    segs.push({ax:x1, ay:ty, bx:x1, by:groundY, nx:-1, ny:0});
+  }
+  return segs;
+}
+
+function dropWindow(){ return dropWindowFor(G.queue && G.queue.length ? G.queue[0] : null); }
+function dropWindowFor(q){
+  if (!q) { G.winNull = 'no-target'; return null; }
+  if (!G.target || !G.queue) { G.winNull = 'no-target'; return null; }
+  const z = zonePos(G.target, q.zone);
+  const gy = G.sleigh.y + 22;
+  const depth = z.y - gy;
+  if (depth <= 10) { G.winNull = 'depth'; return null; }
+  const vy0 = G.sleigh.vy, g = CONFIG.g;
+  const t = (-vy0 + Math.sqrt(Math.max(0, vy0*vy0 + 2*g*depth))) / g;
+  const dx = G.vx * t + 0.5 * G.wind * t * t + SPAWN_DX;
+  const x0 = G.sleigh.x + SPAWN_DX;
+  const famEntry = !!(G.queue && G.queue.length > 1);
+  if (arcBlocked(x0, gy, G.vx, vy0, G.wind, g, t, structSegs(famEntry ? G.target : null))){ G.winNull = 'blocked'; return null; }
+  const slack = (G.queue && G.queue.length > 1) ? CONFIG.famSlack : CONFIG.coneSlack;
+  const hw = q.gift.r * slack;
+  return { lo: z.x - dx - hw, hi: z.x - dx + hw, t, tx: z.x, ty: z.y, gy };
+}
+
+function releaseGift(){
+  if (!G || G.phase !== 'play' || G.paused) return;
+  if (!G.gift || !G.queue || !G.queue.length){ SND.tone(300,200,0.12,'square',0.06); return; }
+  if (G.queue.length > 1){
+    for (let qi = 0; qi < G.queue.length; qi++){
+      const wq = dropWindowFor(G.queue[qi]);
+      if (wq && G.sleigh.x >= wq.lo && G.sleigh.x <= wq.hi){
+        const e = G.queue.splice(qi, 1)[0];
+        G.fallings.push({ x: G.sleigh.x + SPAWN_DX, y: G.sleigh.y + 22,
+          vx: G.vx, vy: G.sleigh.vy, gift: e.gift, zone: e.zone, house: G.target, fam: G.fam,
+          rot: 0, vrot: (G.rng()*2-1)*5, trail: [], inWindow: true,
+          win: {lo:wq.lo, hi:wq.hi, tx:wq.tx, ty:wq.ty},
+          relX: G.sleigh.x, relY: G.sleigh.y, relVy: G.sleigh.vy });
+        if (qi === 0) G.gift = G.queue.length ? G.queue[0].gift : null;
+        SND.whoosh(); return;
+      }
+    }
+  }
+  const w = dropWindow();
+  if (G.tut && G.tut.stage === TUT.SPD && !G.tut.hinted){
+    const base = Math.min(340, G.cfg.speed + G.delivered * 2.4);
+    if (G.vx > 0.78 * base){ G.tut.hinted = true;
+      floats.push({x: G.sleigh.x + 40, y: G.sleigh.y - 54, txt: 'TIP: \u25C0 HALVES YOUR SPEED \u2014 WIDER, EASIER WINDOW', col: '#7ad7ff', t: 0}); }
+  }
+  const q = G.queue.shift();
+  G.fallings.push({
+    x: G.sleigh.x + SPAWN_DX, y: G.sleigh.y + 22,
+    vx: G.vx, vy: G.sleigh.vy,
+    gift: q.gift, zone: q.zone, house: G.target, fam: G.fam,
+    rot: 0, vrot: (G.rng()*2-1)*5, trail: [],
+    inWindow: !!w && G.sleigh.x >= w.lo && G.sleigh.x <= w.hi,
+    win: w ? {lo:w.lo, hi:w.hi, tx:w.tx, ty:w.ty} : null,
+    relX: G.sleigh.x, relY: G.sleigh.y, relVy: G.sleigh.vy,
+  });
+  G.gift = G.queue.length ? G.queue[0].gift : null;
+  SND.whoosh();
+}
+
+function spawnCracks(h, x, y, n, rng){
+  for (let i=0;i<n;i++){
+    const pts = [{x:x-h.x, y:y-groundY}];
+    let px = pts[0].x, py = pts[0].y, ang = Math.PI/2 + (rng()-0.5)*1.6;
+    const segs = 2 + Math.floor(rng()*3);
+    for (let s=0;s<segs;s++){
+      ang += (rng()-0.5)*1.1;
+      px += Math.cos(ang)*(10+rng()*18); py += Math.abs(Math.sin(ang))*(8+rng()*14);
+      pts.push({x:px, y:py});
+    }
+    h.cracks.push(pts);
+  }
+}
+
+function addSpirit(v){ G.spirit = clamp(G.spirit + v, 0, 100); }
+function finishFamily(){
+  const fam = G.fam, h = G.target;
+  if (h && h.bonus && fam.signed >= fam.total && !h.bonusDone){
+    h.bonusDone = true;
+    decorateHome(h);
+    addSpirit(20); G.score += 500; G.flash = 0.25;
+    G.gotSpiritAward = true;
+    floats.push({x: h.x + h.w/2, y: groundY - h.h - 56, txt: '\uD83C\uDFC6 RAISING SPIRITS! +20% SPIRIT \u00B7 +500 \u00B7 HOME FULLY DECORATED', col: '#ffe66d', t: 0});
+    burst(h.x + h.w/2, groundY - h.h - 20, 42, ['#ffe66d','#8dff8d','#ff5a4a','#ffffff','#7ad7ff'], 260);
+    SND.famJingle();
+  }
+  if (!fam) return;
+  if (fam.missed === 0 && fam.signed > 0){
+    addSpirit(CONFIG.famFull);
+    floats.push({x: h.x + h.w/2, y: groundY - h.h - 30, txt: 'ALL TO ONE HOME! +10% SPIRIT', col: '#ffd23d', t: 0});
+    SND.famJingle();
+  } else if (fam.signed >= 1){
+    addSpirit(CONFIG.famPartial);
+    floats.push({x: h.x + h.w/2, y: groundY - h.h - 30, txt: 'PARTIAL CREDIT +5% SPIRIT', col: '#9fe0ff', t: 0});
+    SND.deliver(false);
+  }
+  h.resolved = fam.signed >= 1 ? 'ok' : 'fail';
+  fam.final = true;
+  G.fam = null; G.queue = null; G.target = null; G.gift = null;
+  checkLevelEnd();
+  pickTarget();
+}
+function resolveGift(f, ok, where, dist){
+  const h = f.house;
+  if (G.tut && G.tut.stage === TUT.DROP){
+    if (ok){
+      G.score += 150; G.flash = 0.2;
+      deliveredVis.push({e: f.gift.e, x: f.x, y: f.y + 8});
+      const zp = zonePos(h, f.zone);
+      burst(zp.x, zp.y - 10, 26, ['#ffe66d','#8dff8d','#ffffff','#7ad7ff'], 200);
+      SND.deliver(dist !== undefined && dist <= f.gift.r * 0.35);
+      h.resolved = 'ok';
+      G.target = null; G.gift = null; G.queue = null;
+      tutStage(TUT.SPD, 'DROP LOGGED \u2014 now the tricky one');
+    } else tutRetryDrop();
+    return;
+  }
+  if (G.tut && G.tut.stage === TUT.SPD){
+    if (!f.fam){ tutRetryDrop(); return; }
+    if (ok){
+      f.fam.signed++; f.fam.done++;
+      SND.deliver(dist !== undefined && dist <= f.gift.r * 0.35);
+      burst(f.x, f.y, 16, ['#ffe66d','#8dff8d','#ffffff'], 180);
+      if (f.fam.done >= f.fam.total){
+        if (f.fam.signed >= f.fam.total){
+          G.score += 250; G.flash = 0.2; h.resolved = 'ok';
+          G.target = null; G.gift = null; G.queue = null; G.fam = null;
+          tutStage(TUT.AIR, 'BOTH LANDED \u2014 now stay alive up here');
+        } else { G.tut.retry = true; tutStage(TUT.SPD); }
+      }
+      return;
+    }
+    f.fam.missed++; f.fam.done++;
+    SND.crash();
+    if (f.fam.done >= f.fam.total){ G.tut.retry = true; tutStage(TUT.SPD); }
+    return;
+  }
+  if (G.tut && G.tut.stage === TUT.WANT){ tutWantedDemo(); return; }
+  if (ok){
+    G.delivered++; G.streak++; G.bestStreak = Math.max(G.bestStreak, G.streak);
+    const perfect = dist !== undefined && dist <= (f.gift.r * 0.35);
+    const pts = 100 + G.streak * 25 + (perfect ? 50 : 0);
+    G.score += pts;
+    deliveredVis.push({e: f.gift.e, x: f.x, y: f.y + 8});
+    if (!f.fam){
+      addSpirit(CONFIG.spiritDeliver);
+      const zp = zonePos(h, f.zone);
+      floats.push({x: zp.x, y: zp.y - 46, txt: (perfect ? 'PERFECT! +300 · +5%' : '+5% SPIRIT'), col: '#8dff8d', t: 0});
+      burst(zp.x, zp.y - 10, 26, ['#ffe66d','#8dff8d','#ffffff','#7ad7ff'], 200);
+      SND.deliver(perfect);
+      h.resolved = 'ok';
+      if (h === G.target){ G.target = null; G.gift = null; G.queue = null; pickTarget(); }
+    } else {
+      f.fam.signed++; f.fam.done++;
+      burst(f.x, f.y, 18, ['#ffe66d','#8dff8d','#ffffff'], 180);
+      SND.deliver(perfect);
+      if (G.queue.length === 0 && f.fam.done >= f.fam.total) { finishFamily(); return; }
+    }
+    G.flash = 0.2;
+  } else {
+    G.misses++; G.streak = 0;
+    addSpirit(-CONFIG.spiritMiss);
+    G.redFlash = 0.5; G.shake = Math.max(G.shake, 9);
+    floats.push({x: f.x, y: f.y - 40, txt: where + '  −8% SPIRIT', col: '#ff7a6e', t: 0});
+    SND.crash();
+    // the impact damages a home and the locals notice
+    let dmg = null, bd = 320;
+    for (const o of G.houses){
+      const c = Math.max(o.x - 24 - f.x, 0, f.x - (o.x + o.w + 24));
+      if (c < bd){ bd = c; dmg = o; }
+    }
+    if (!dmg) dmg = h;
+    if (dmg){
+      dmg.dmg = Math.min(3, (dmg.dmg || 0) + 1);
+      dmg.dmgT = G.t;
+      burst(f.x, Math.max(groundY - 8, Math.min(f.y, groundY - 4)), 12, ['#8a8f9c','#5b4636','#3b3f4a'], 130);
+    }
+    G.wanted = Math.min(100, G.wanted + CONFIG.wantedPerMiss);
+    floats.push({x: f.x, y: f.y - 66, txt: 'WANTED +' + CONFIG.wantedPerMiss + '%', col: '#ffd23d', t: 0});
+    if (f.fam){
+      if (f.fam.final) return;               // family already finalized by a skip
+      f.fam.missed++; f.fam.done++;
+      if (G.queue.length === 0 && f.fam.done >= f.fam.total){ finishFamily(); if (G.spirit <= 0) beginDoom('YOUR CHRISTMAS SPIRIT RAN DRY'); return; }
+    } else {
+      h.resolved = h.resolved || 'fail';
+      if (h === G.target){ G.target = null; G.gift = null; G.queue = null; pickTarget(); }
+    }
+    if (G.spirit <= 0) beginDoom('YOUR CHRISTMAS SPIRIT RAN DRY');
+  }
+}
+function checkLevelEnd(){
+  if (G.tut) return;
+  if (G.bagLeft === 0 && !G.gift && !G.target && G.fallings.length === 0 && G.phase === 'play'){
+    if (G.spirit > CONFIG.passLine){
+      G.phase = 'levelclear'; SND.levelClear(); SND.stopMusic();
+    } else {
+      G.phase = 'levelfail'; SND.crash(); SND.stopMusic();
+    }
+  }
+}
+
+function burst(x, y, n, cols, sp){
+  for (let i=0;i<n;i++){
+    const a = Math.random()*TAU, s = Math.random()*sp;
+    particles.push({x, y, vx: Math.cos(a)*s, vy: Math.sin(a)*s - 60, life: 0.5 + Math.random()*0.8,
+      t: 0, col: cols[Math.floor(Math.random()*cols.length)], size: 2 + Math.random()*3, grav: 500});
+  }
+}
+function boom(x, y){
+  G.crashSite = { x, y: groundY - 10 };
+  G.fallings = [];
+  G.shake = 30;
+  SND.boom();
+  // real fireball: fireballs, embers, smoke column, shockwave rings
+  for (let i=0;i<44;i++){
+    const a = Math.random()*TAU, s = 40 + Math.random()*220;
+    particles.push({kind:'fire', x: x + (Math.random()*24-12), y: y + (Math.random()*20-10),
+      vx: Math.cos(a)*s, vy: Math.sin(a)*s*0.7 - 60, r0: 9 + Math.random()*18, life: 0.55 + Math.random()*0.7, t: 0});
+  }
+  for (let i=0;i<48;i++){
+    const a = -Math.PI/2 + (Math.random()*2-1)*1.25, s = 120 + Math.random()*380;
+    particles.push({kind:'ember', x, y: y - 6, vx: Math.cos(a)*s, vy: Math.sin(a)*s,
+      life: 0.7 + Math.random()*1.1, t: 0, col: Math.random()<0.5 ? '#ffd27a' : '#ff8f4d'});
+  }
+  for (let i=0;i<30;i++){
+    particles.push({kind:'smoke', x: x + (Math.random()*50-25), y: y - Math.random()*40,
+      vx: (Math.random()*2-1)*26, vy: -55 - Math.random()*70, r0: 16 + Math.random()*22,
+      life: 1.4 + Math.random()*1.6, t: -Math.random()*0.5});
+  }
+  particles.push({kind:'ring', x, y: groundY-6, t:0, life:0.8, size:0});
+  particles.push({kind:'ring', x, y: groundY-6, t:-0.15, life:1.0, size:0});
+}
+function beginDoom(cause){
+  if (G.phase !== 'play') return;
+  if (G.tut && G.tut.stage !== TUT.DONE){
+    SND.crash(); G.redFlash = 0.5; G.shake = 10;
+    G.tut.retry = true; tutStage(G.tut.stage, cause);
+    return;
+  }
+  G.phase = 'doomed'; G.doomedT = 0; G.crashCause = cause;
+  G.deer = DEER_SLOTS.map((s,i) => ({x: G.sleigh.x + s[0], y: G.sleigh.y + s[1] - 12,
+    vx: 130 + (i%3)*24 + G.rng()*30, vy: -235 - G.rng()*95, n: i === 0}));
+  SND.stopMusic();
+}
+function copHit(n){
+  if (G.phase !== 'play') return;
+  G.hits += (n || 1);
+  G.hitCd = 0.9;
+  G.redFlash = Math.max(G.redFlash, 0.45); G.shake = Math.max(G.shake, 11);
+  SND.crash();
+  burst(G.sleigh.x, G.sleigh.y, 12, ['#ffe08a','#ff7a3d','#ffffff'], 170);
+  floats.push({x: G.sleigh.x, y: G.sleigh.y - 44, txt: 'DIRECT HIT ' + Math.min(G.hits, CONFIG.hitsMax) + '/' + CONFIG.hitsMax, col: '#ff7a6e', t: 0});
+  if (G.hits >= CONFIG.hitsMax) beginDoom('SHOT DOWN BY A POLICE HELICOPTER');
+}
+
+// ---------- Update ----------
+function step(dt){
+  dt = Math.min(dt, 1/30);
+  if (!G) return;
+  G.t2 = (Number.isFinite(G.t2) ? G.t2 : 0) + dt;
+  for (const s of snow){
+    s.y += s.v * dt; s.x += (s.sway - G.vx*0.06) * dt;
+    if (s.y > H + 6){ s.y = -6; s.x = Math.random()*W; }
+    if (s.x < -8) s.x = W + 8; else if (s.x > W + 8) s.x = -8;
+  }
+  if (G.phase === 'menu' || G.paused) return;
+  tutStep(dt);
+
+  G.t += dt;
+  for (const p of particles){
+    p.t += dt; if (p.t < 0) continue;
+    if (p.kind === 'fire'){ p.vy -= 150*dt; p.vx *= (1 - 1.6*dt); p.x += p.vx*dt; p.y += p.vy*dt; }
+    else if (p.kind === 'smoke'){ p.vy -= 14*dt; p.vx *= (1 - 0.4*dt); p.x += p.vx*dt; p.y += p.vy*dt; }
+    else if (p.kind === 'ember'){ p.vy += 520*dt; p.px = p.x; p.py = p.y; p.x += p.vx*dt; p.y += p.vy*dt; }
+    else if (p.kind === 'ring'){ /* static */ }
+    else { p.vy += (p.grav||0)*dt; p.x += p.vx*dt; p.y += p.vy*dt; }
+  }
+  particles = particles.filter(p => p.t < p.life);
+  for (const f of floats) f.t += dt;
+  floats = floats.filter(f => f.t < 1.4);
+  G.shake = Math.max(0, G.shake - 26*dt);
+  G.flash = Math.max(0, G.flash - dt); G.redFlash = Math.max(0, G.redFlash - 1.4*dt);
+
+  if (G.phase === 'doomed'){
+    G.doomedT += dt;
+    G.sleigh.vy += CONFIG.g * 0.85 * dt;
+    G.sleigh.y += G.sleigh.vy * dt;
+    G.sleigh.tilt += 2.4 * dt;
+    G.sleigh.x += G.vx * 0.6 * dt;
+    if (G.deer) for (const d of G.deer){ d.x += d.vx*dt; d.y += d.vy*dt; }
+    if (G.sleigh.y >= groundY - 16){
+      G.sleigh.y = groundY - 16;
+      G.phase = 'boom'; G.boomT = 0;
+      boom(G.sleigh.x, groundY - 12);
+    }
+    G.camX = G.sleigh.x - 260;
+    return;
+  }
+  if (G.phase === 'boom'){
+    G.boomT += dt;
+    if (G.deer) for (const d of G.deer){ d.x += d.vx*dt; d.y += d.vy*dt; }   // the herd keeps flying clear
+    if (G.boomT < 1.0 && G.crashSite){   // sustained fireball + smoke column
+      for (let i=0;i<2;i++)
+        particles.push({kind:'fire', x: G.crashSite.x + (Math.random()*36-18), y: G.crashSite.y - Math.random()*14,
+          vx: (Math.random()*2-1)*60, vy: -90 - Math.random()*130, r0: 6 + Math.random()*12, life: 0.4 + Math.random()*0.5, t: 0});
+      particles.push({kind:'smoke', x: G.crashSite.x + (Math.random()*26-13), y: G.crashSite.y - 30,
+        vx: (Math.random()*2-1)*18, vy: -60 - Math.random()*40, r0: 14 + Math.random()*16, life: 1.6, t: 0});
+    }
+    if (G.boomT > 1.6) G.phase = 'over';
+    return;
+  }
+  if (G.phase === 'over' || G.phase === 'levelclear' || G.phase === 'levelfail') return;
+  if (G.phase !== 'play') return;
+
+  G.spdTgt = keys.right ? 2 : keys.left ? 0.5 : 1;
+  const vBase = Math.min(340, G.cfg.speed + G.delivered * 2.4);
+  const vTgt = vBase * G.spdTgt, vAcc = vBase / 1.5;      // ~1.5 s per full speed step
+  G.vx = G.vx < vTgt ? Math.min(vTgt, G.vx + vAcc*dt) : Math.max(vTgt, G.vx - vAcc*dt);
+  G.sleigh.x += G.vx * dt;
+  G.camX = G.sleigh.x - 260;
+  ensureStructures();
+  for (const p of G.planes){ p.x += p.dir * p.spd * dt;
+    p.y = p.by + Math.sin(G.t2*0.7 + p.ph) * (AIRC[p.kind] || AIRC.jet).amp
+        + (p.kind === 'heli' ? Math.sin(G.t2*3.1 + p.ph) * 1.5 : 0); }
+  if (G.planes.length) G.planes = G.planes.filter(p => p.x > G.camX - 500 && p.x < G.sleigh.x + 4400);
+  // street traffic: 1-2 cars max, each patrolling back and forth over its stretch of road
+  for (const c of G.cars){
+    c.x += c.dir * c.spd * dt;
+    if (c.x < c.a){ c.x = c.a; c.dir = 1; }
+    else if (c.x > c.b){ c.x = c.b; c.dir = -1; }
+  }
+  if (G.cars.length) G.cars = G.cars.filter(c => c.b > G.camX - 260);
+  const wantCars = G.tut ? 0 : (G.level >= 2 ? 4 : 2);
+  while (G.cars.length < wantCars){
+    if (!G.carBag.length){
+      const s = CAR_KINDS.slice();                                   // shuffled bag => all six models cycle
+      for (let i = s.length - 1; i > 0; i--){ const j = (G.rng() * (i + 1)) | 0; const t = s[i]; s[i] = s[j]; s[j] = t; }
+      G.carBag = s;
+    }
+    const cx = G.camX + W + 70 + G.rng() * 320;
+    G.cars.push({ kind: G.carBag.pop(), x: cx, a: cx - 160 - G.rng() * 240, b: cx + 320 + G.rng() * 460,
+                  dir: G.rng() < 0.5 ? 1 : -1, spd: 42 + G.rng() * 46, ph: G.rng() * 7 });
+  }
+
+  // ---- wanted level: cools off; cops chase the sleigh, then choppers, then gunfire ----
+  G.wanted = Math.max(0, G.wanted - CONFIG.wantedDecay * dt);
+  G.hitCd = Math.max(0, G.hitCd - dt);
+  const copWant  = G.wanted > 4 ? (G.wanted > 25 ? 2 : 1) : 0;
+  const heliWant = G.wanted >= 45 ? (G.wanted > 75 ? 2 : 1) : 0;
+  let copN = 0, heliN = 0;
+  for (const p of G.pursuit) if (!p.retire){ if (p.kind === 'cop') copN++; else heliN++; }
+  for (const p of G.pursuit){
+    if (p.retire) continue;
+    if (p.kind === 'cop' && copN > copWant){ p.retire = true; copN--; }
+    else if (p.kind === 'heli' && heliN > heliWant){ p.retire = true; heliN--; }
+  }
+  while (copN < copWant){ copN++; G.pursuit.push({kind:'cop', x: G.camX - 90, lane: copN, ph: G.rng()*7}); }
+  while (heliN < heliWant){ heliN++;
+    G.pursuit.push({kind:'heli', x: G.sleigh.x + 1100, y: clamp(G.sleigh.y, 96, 320),
+                    lane: heliN, ph: G.rng()*7, fireT: 2.4 + G.rng()*1.4, evade: 0, bob: 0}); }
+  for (const p of G.pursuit){
+    if (p.kind === 'cop'){
+      if (p.retire) p.x -= 130*dt;
+      else p.x += clamp(G.sleigh.x - (150 + p.lane*95) - p.x, -190*dt, 190*dt);   // tail the sleigh's ground speed
+    } else {
+      if (p.retire){ p.x += 260*dt; p.y += (G.sleigh.y - p.y)*0.4*dt; continue; }
+      if (p.evade > 0) p.evade -= dt;
+      p.patrol = (p.patrol !== undefined ? p.patrol : G.rng()*6) + dt * (p.lane === 1 ? 0.65 : 0.9);
+      const tx = G.sleigh.x + (p.evade > 0 ? 820 : 375 + Math.cos(p.patrol) * 185);
+      const ty = Math.max(112*wScale, G.sleigh.y - (p.lane === 1 ? 34 : 6) + (p.evade > 0 ? -40 : Math.sin(p.patrol*1.7 + p.ph) * 44));
+      p.x += clamp(tx - p.x, -250*dt, 250*dt);
+      p.y += clamp(ty - p.y, -120*dt, 120*dt);
+      p.bob = Math.sin(G.t2*2.6 + p.ph) * 5;
+      // getting in the way: below 75% a buzz just scatters you; past 75% a ram is a hit
+      if (p.evade <= 0 && G.hitCd <= 0 && Math.abs(p.x - G.sleigh.x) < 46 && Math.abs(p.y + p.bob - G.sleigh.y) < 30){
+        p.evade = 1.5;
+        if (G.wanted > 75) copHit(1);
+        else {
+          G.shake = Math.max(G.shake, 7);
+          floats.push({x: G.sleigh.x, y: G.sleigh.y - 44, txt: 'BUZZED BY THE CHOPPER', col: '#9fe0ff', t: 0});
+        }
+      }
+      // past 75% wanted: the chopper opens fire
+      if (G.wanted > 75 && p.fireT !== undefined){
+        p.fireT -= dt;
+        if (p.fireT <= 0 && p.x > G.camX && p.x < G.camX + W){
+          p.fireT = 1.5 + G.rng()*0.6;
+          const ax = G.sleigh.x + G.vx*0.35, ay = G.sleigh.y;
+          const dx = ax - (p.x - 12), dy = ay - (p.y + 10), L = Math.hypot(dx, dy) || 1;
+          G.shots.push({x: p.x - 12, y: p.y + 10, vx: dx/L*340, vy: dy/L*340, t: 0});
+        }
+      }
+    }
+  }
+  G.pursuit = G.pursuit.filter(p => !(p.retire && (p.kind === 'cop' ? p.x < G.camX - 200 : p.x > G.sleigh.x + 1500)));
+  for (const s of G.shots){
+    s.t += dt; s.x += s.vx*dt; s.y += s.vy*dt;
+    if (s.t < 4 && Math.abs(s.x - G.sleigh.x) < 20 && Math.abs(s.y - G.sleigh.y) < 14){
+      s.t = 99;
+      if (G.hitCd <= 0) copHit(1);
+    }
+  }
+  G.shots = G.shots.filter(s => s.t < 4 && s.y < groundY + 20 && s.x > G.camX - 120 && s.x < G.camX + W + 500);
+
+  if (!G.gift && !(G.queue && G.queue.length) && !G.target && G.bagLeft > 0) pickTarget();
+  else if (G.gift && G.target && G.queue && G.queue.length){
+    // skip penalty: every queued zone left behind => those gifts undelivered
+    let maxQx = 0;
+    for (const q of G.queue) maxQx = Math.max(maxQx, zonePos(G.target, q.zone).x);
+    if (G.sleigh.x > maxQx + 40){
+      if (G.tut){
+        if (G.tut.stage === TUT.DROP || G.tut.stage === TUT.SPD) tutRetryDrop();
+        else { if (G.target){ G.target.resolved = null; G.target = null; } G.gift = null; G.queue = null; G.bagLeft = Math.max(G.bagLeft, 1); }
+        return;
+      }
+      const n = G.queue.length;
+      addSpirit(-CONFIG.spiritSkip * n);
+      G.skips += n; G.streak = 0;
+      G.redFlash = 0.28; SND.skipSnd();
+      floats.push({x: G.sleigh.x, y: G.sleigh.y - 50, txt: n + ' GIFT' + (n>1?'S UNDELIVERED':' UNDELIVERED') + ' −' + (CONFIG.spiritSkip*n) + '%', col: '#ffb06e', t: 0});
+      if (G.fam){ G.fam.done = G.fam.total; finishFamily(); }
+      else { G.target.resolved = 'fail'; G.target = null; G.gift = null; pickTarget(); }
+      if (G.spirit <= 0) beginDoom('YOUR CHRISTMAS SPIRIT RAN DRY');
+    }
+  }
+
+  const K = keys;
+  if (K.up)       G.sleigh.vy -= CONFIG.vyAcc * dt;
+  else if (K.down)G.sleigh.vy += CONFIG.vyAcc * dt;
+  else            G.sleigh.vy -= Math.sign(G.sleigh.vy) * Math.min(Math.abs(G.sleigh.vy), 340*dt);
+  G.sleigh.vy = clamp(G.sleigh.vy, -CONFIG.vyMax, CONFIG.vyMax);
+  G.sleigh.y = clamp(G.sleigh.y + G.sleigh.vy * dt, 70, groundY - 20);
+  if (G.sleigh.y <= 71 || G.sleigh.y >= groundY - 21) G.sleigh.vy *= 0.4;
+  G.sleigh.tilt = lerp(G.sleigh.tilt, clamp(G.sleigh.vy / 620, -0.35, 0.35), 8*dt);
+
+  // sleigh vs structures — crashing into buildings ends the round
+  const sx16 = 16 * wScale;
+  for (const xp of [G.sleigh.x - sx16, G.sleigh.x, G.sleigh.x + sx16]){
+    const surf = structSurfaceAt(xp);
+    if (G.sleigh.y + CONFIG.sleighHitR * wScale >= surf){
+      // identify what we hit for the message
+      let cause = 'A BUILDING';
+      let best = Infinity;
+      for (const o of G.obstacles){
+        if (xp >= o.hitX1 - 4 && xp <= o.hitX2 + 4 && o.hitTop < best){ best = o.hitTop; cause = OB_LABEL[o.type]; }
+      }
+      for (const h of G.houses){
+        const ry = roofYAt(h, xp);
+        if ((ry !== null || (xp >= h.x && xp <= h.x + h.w)) && (groundY - h.h) < best){ best = groundY - h.h; cause = 'A HOUSE'; }
+      }
+      beginDoom('CRASHED INTO ' + cause);
+      return;
+    }
+  }
+
+  // sleigh vs air traffic
+  for (const p of G.planes){
+    const A = AIRC[p.kind] || AIRC.jet;
+    const hs = 0.75 + 0.25 * wScale;   // aircraft stay full-size; trim the combined box as the sleigh shrinks
+    if (Math.abs(G.sleigh.x - p.x) < A.cdx * hs && Math.abs(G.sleigh.y - p.y) < A.cdy * hs){
+      beginDoom(p.dir > 0 ? A.tag[0] : A.tag[1]);
+      return;
+    }
+  }
+
+  for (const h of G.houses){
+    if (h.resolved === 'fail' && Math.random() < 0.2){
+      particles.push({x: h.x + h.w*0.5 + (Math.random()*40-20), y: groundY - h.h - h.roofH*0.5,
+        vx: -20 + Math.random()*15, vy: -30 - Math.random()*25, life: 1.6, t: 0,
+        col: '#555a66', size: 5 + Math.random()*5, grav: -8});
+    }
+  }
+
+  // falling gifts
+  for (let fi = G.fallings.length - 1; fi >= 0; fi--){
+    const f = G.fallings[fi], gr = 12;
+    let done = false;
+    const steps = 3, sdt = dt/steps;
+    for (let i=0;i<steps && !done;i++){
+      const py = f.y;
+      const ax = G.wind, ay = CONFIG.g;
+      f.x += f.vx * sdt + 0.5 * ax * sdt * sdt;
+      f.y += f.vy * sdt + 0.5 * ay * sdt * sdt;
+      f.vx += ax * sdt; f.vy += ay * sdt;
+      f.rot += f.vrot * sdt;
+      if (Math.random() < 0.5) f.trail.push({x: f.x, y: f.y, t: 0});
+      for (const gp of f.trail) gp.t += sdt;
+      if (f.trail.length > 40) f.trail.shift();
+
+      const h = f.house, z = zonePos(h, f.zone);
+      const tol = f.gift.r * (f.fam ? CONFIG.famSlack : 1);
+      if (f.zone === 'chimney'){
+        if (f.y + 12 >= z.y && py + 12 < z.y + 30 && Math.abs(f.x - z.x) <= tol){
+          f.y = z.y - 12; resolveGift(f, true, 'DOWN THE CHIMNEY', Math.abs(f.x - z.x)); done = true; continue;
+        }
+      } else {
+        if (f.y + gr >= groundY && Math.abs(f.x - z.x) <= tol){
+          f.y = groundY - gr; resolveGift(f, true, f.zone==='door'?'IN THE MAILBOX':'IN THE BACK YARD', Math.abs(f.x - z.x)); done = true; continue;
+        }
+      }
+      // obstacle hit
+      let hit = null;
+      for (const o of G.obstacles){
+        if (f.x >= o.hitX1 && f.x <= o.hitX2 && f.y + gr >= o.hitTop && py + gr < o.hitTop + 10){ hit = o; break; }
+        if (f.y + gr >= o.hitTop && ((f.x >= o.hitX1 && f.x - f.vx*sdt < o.hitX1) || (f.x <= o.hitX2 && f.x + Math.abs(f.vx*sdt) > o.hitX2))){ hit = o; break; }
+      }
+      if (hit){
+        burst(f.x, f.y, 16, hit.type==='tree' ? ['#2c7a4b','#5b4426','#eef4ff'] : ['#c9d3e4','#ff8f6b','#ffd27a'], 170);
+        resolveGift(f, false, OB_CRASH[hit.type]); done = true; continue;
+      }
+      // roof crash
+      for (const hh of G.houses){
+        const ry = roofYAt(hh, f.x);
+        if (ry !== null && f.y + gr >= ry && py + gr < ry + 8){
+          spawnCracks(hh, f.x, ry, 4, G.rng);
+          burst(f.x, ry, 18, ['#e8ecf5','#b9c3d6','#ff8f6b'], 160);
+          if (hh !== h && !hh.resolved) hh.resolved = 'fail';
+          if (f.fam && f.inWindow && hh === f.house && f.zone === 'chimney' && Math.abs(f.x - z.x) <= tol){
+            f.y = z.y - 12; resolveGift(f, true, 'SNAGGED ON THE ROOF \u2014 CLOSE ENOUGH', Math.abs(f.x - z.x)); done = true; continue;
+          }
+          resolveGift(f, false, 'CRASHED ON A ROOF'); done = true; break;
+        }
+      }
+      if (done) continue;
+      if (f.y + gr >= groundY){
+        f.y = groundY - gr;
+        burst(f.x, groundY - 6, 16, ['#ffffff','#dfe8f5'], 130);
+        resolveGift(f, false, 'LOST IN THE SNOW'); done = true;
+      }
+    }
+    if (done) G.fallings.splice(fi, 1);
+  }
+  if (G.phase === 'play') checkLevelEnd();
+}
+// ---------- Rendering ----------
+function makeSnow(){
+  const a = [];
+  for (let i=0;i<130;i++) a.push({x: Math.random()*W, y: Math.random()*H, v: 26+Math.random()*55,
+    sway: (Math.random()*2-1)*16, r: 0.8+Math.random()*2.2});
+  return a;
+}
+const STARS = [];
+for (let i=0;i<90;i++) STARS.push({x: Math.random(), y: Math.random()*0.62, r: Math.random()*1.4+0.4, p: Math.random()*TAU});
+
+function drawBackground(){
+  const g = ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,'#04061a'); g.addColorStop(0.6,'#0d1536'); g.addColorStop(1,'#17224b');
+  ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+  ctx.fillStyle = '#fff';
+  for (const s of STARS){
+    ctx.globalAlpha = 0.35 + 0.55*Math.abs(Math.sin(G.t2*0.8 + s.p));
+    ctx.fillRect(s.x*W, s.y*H, s.r, s.r);
+  }
+  ctx.globalAlpha = 1;
+  const mx = W*0.82 - (G.camX*0.03)%(W*1.4), my = H*0.16;
+  const mg = ctx.createRadialGradient(mx,my,6,mx,my,70);
+  mg.addColorStop(0,'#fffde8'); mg.addColorStop(0.35,'#f4eecb'); mg.addColorStop(1,'rgba(244,238,203,0)');
+  ctx.fillStyle = mg; ctx.beginPath(); ctx.arc(mx,my,70,0,TAU); ctx.fill();
+  ctx.fillStyle = '#f7f2d7'; ctx.beginPath(); ctx.arc(mx,my,26,0,TAU); ctx.fill();
+  ctx.fillStyle = '#e6dfba'; ctx.beginPath(); ctx.arc(mx-8,my-5,5,0,TAU); ctx.arc(mx+7,my+6,4,0,TAU); ctx.arc(mx+2,my-9,3,0,TAU); ctx.fill();
+  // parallax hills
+  for (const [par, col, amp, base] of [[0.25,'#0c1633',60,0.72],[0.5,'#122047',42,0.82]]){
+    ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(0,H);
+    for (let x=0;x<=W;x+=14){
+      const wx = x + G.camX*par;
+      ctx.lineTo(x, H*base - amp*(0.6*Math.sin(wx*0.004)+0.4*Math.sin(wx*0.011+2)));
+    }
+    ctx.lineTo(W,H); ctx.closePath(); ctx.fill();
+  }
+  // snow ground
+  const gg = ctx.createLinearGradient(0,groundY,0,H);
+  gg.addColorStop(0,'#eef4ff'); gg.addColorStop(1,'#b9c9e6');
+  ctx.fillStyle = gg; ctx.fillRect(0,groundY,W,H-groundY);
+  ctx.fillStyle = '#dfe9fa'; ctx.beginPath();
+  for (let x=0;x<=W;x+=12){
+    const wx = x + G.camX;
+    const dy = groundY + 4 + 5*Math.sin(wx*0.02) + 3*Math.sin(wx*0.006+1);
+    ctx.lineTo(x, dy);
+  }
+  ctx.lineTo(W,H); ctx.lineTo(0,H); ctx.closePath(); ctx.fill();
+}
+
+function drawTreeBig(o){
+  const x = o.x, base = groundY, top = o.topY, w = o.w;
+  ctx.fillStyle = '#4a3121'; ctx.fillRect(x-7, base-(base-top)*0.22, 14, (base-top)*0.22+2);
+  const layers = 4;
+  for (let i=0;i<layers;i++){
+    const tt = i/layers, y0 = base - (base-top)*(0.18 + 0.82*tt) + 26, y1 = base - (base-top)*(0.18 + 0.82*(tt+1/layers)) ;
+    const half = w*0.5*(1-tt*0.62);
+    ctx.fillStyle = i%2? '#1d5236' : '#20603d';
+    ctx.beginPath(); ctx.moveTo(x-half, y0); ctx.lineTo(x, Math.min(y1,y0-30)); ctx.lineTo(x+half, y0); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.lineWidth = 2.4;
+    ctx.beginPath(); ctx.moveTo(x-half,y0); ctx.lineTo(x, Math.min(y1,y0-30)); ctx.lineTo(x+half,y0); ctx.stroke();
+  }
+  ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(x, top+4, 5, 0, TAU); ctx.fill();
+}
+function drawTower(o){
+  const x = o.x, base = groundY, top = o.topY;
+  ctx.strokeStyle = '#c8cfdd'; ctx.lineWidth = 2;
+  const legW = 16;
+  ctx.beginPath();
+  ctx.moveTo(x-legW, base); ctx.lineTo(x-3, top); ctx.moveTo(x+legW, base); ctx.lineTo(x+3, top);
+  ctx.stroke();
+  ctx.strokeStyle = '#98a3b8'; ctx.lineWidth = 1.2; ctx.beginPath();
+  const nseg = Math.max(5, Math.floor((base-top)/40));
+  for (let i=0;i<nseg;i++){
+    const t0=i/nseg, t1=(i+1)/nseg;
+    const w0=lerp(legW,3,t0), w1=lerp(legW,3,t1), y0=lerp(base,top,t0), y1=lerp(base,top,t1);
+    ctx.moveTo(x-w0,y0); ctx.lineTo(x+w1,y1); ctx.moveTo(x+w0,y0); ctx.lineTo(x-w1,y1);
+    ctx.moveTo(x-w1,y1); ctx.lineTo(x+w1,y1);
+  }
+  ctx.stroke();
+  ctx.strokeStyle = '#e2e8f3'; ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, top-26); ctx.stroke();
+  ctx.fillStyle = '#7d8798'; ctx.fillRect(x-9, top+8, 18, 5);
+  ctx.fillStyle = (Math.sin(G.t2*6) > 0) ? '#ff3b30' : '#5a1d19';
+  ctx.beginPath(); ctx.arc(x, top-28, 3.4, 0, TAU); ctx.fill();
+}
+function drawSky(o){
+  const base = groundY;
+  const g = ctx.createLinearGradient(o.x,0,o.x+o.w,0);
+  g.addColorStop(0,'#141d3a'); g.addColorStop(0.5,'#1c2952'); g.addColorStop(1,'#101832');
+  ctx.fillStyle = g; ctx.fillRect(o.x, o.topY, o.w, base-o.topY);
+  ctx.fillStyle = '#0c1226'; ctx.fillRect(o.x-4, o.topY-6, o.w+8, 8);
+  const cols = Math.max(2, Math.floor(o.w/22)), rows = Math.floor((base-o.topY)/26);
+  const rng = mulberry32((o.seed*1e9)|0);
+  const lit = [];
+  for (let i=0;i<cols*rows;i++) lit.push(rng()<0.42);
+  for (let r=0;r<rows;r++) for (let c=0;c<cols;c++){
+    ctx.fillStyle = lit[r*cols+c] ? (rng()<0.15 ? '#ffe08a' : '#bcd6ff') : '#0e1730';
+    ctx.globalAlpha = lit[r*cols+c] ? 0.9 : 0.8;
+    ctx.fillRect(o.x+7+c*((o.w-10)/cols), o.topY+8+r*26, 9, 13);
+  }
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = '#e2e8f3'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(o.x+o.w*0.5, o.topY-6); ctx.lineTo(o.x+o.w*0.5, o.topY-34); ctx.stroke();
+  ctx.fillStyle = (Math.sin(G.t2*5+2) > 0) ? '#ff3b30' : '#5a1d19';
+  ctx.beginPath(); ctx.arc(o.x+o.w*0.5, o.topY-36, 3.2, 0, TAU); ctx.fill();
+}
+function drawDeco(h, x, w, top){
+  const d = h.deco;
+  if (!d || h.resolved === 'fail') return;
+  const eaveY = top;
+  if (d.lights){
+    const n = Math.max(4, Math.floor(w / (13 - 5*d.density)));
+    const cols = ['#ff5a4a','#4ad7ff','#ffe66d','#8dff8d','#c890ff'];
+    for (let i = 0; i < n; i++){
+      const u = i/(n-1);
+      const px = x + u*w;
+      const py = eaveY - (1 - Math.abs(u - 0.5)*2) * h.roofH*0.92 + 3;
+      const lit = Math.sin(G.t2*3.2 + d.ph + i*1.7) > -0.45;
+      ctx.fillStyle = d.lights === 'white' ? (lit ? '#ffffff' : '#8fa0b8') : cols[i % cols.length];
+      ctx.globalAlpha = lit ? 1 : 0.45;
+      ctx.beginPath(); ctx.arc(px, py, 2.1, 0, TAU); ctx.fill();
+      if (lit && (h.decoFull || d.density > 0.85)){ ctx.globalAlpha = 0.25; ctx.beginPath(); ctx.arc(px, py, 4.6, 0, TAU); ctx.fill(); }
+    }
+    ctx.globalAlpha = 1;
+  }
+  if (d.wreath){
+    const wx = x + w - 20, wy = groundY - 26;
+    ctx.strokeStyle = '#1f6b3a'; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(wx, wy, 7, 0, TAU); ctx.stroke();
+    ctx.strokeStyle = '#d22f2f'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(wx-4, wy+7); ctx.lineTo(wx, wy+4); ctx.lineTo(wx+4, wy+7); ctx.stroke();
+  }
+  if (d.reindeer){
+    for (let i = 0; i < d.reindeer && i < 3; i++){
+      const rx = x + w*d.reinX[i] + 8, ry = groundY;
+      ctx.strokeStyle = '#6b4a2f'; ctx.lineWidth = 1.6;
+      for (const sx of [-3, 3]){ ctx.beginPath(); ctx.moveTo(rx+sx, ry-12); ctx.lineTo(rx+sx, ry); ctx.stroke(); }
+      ctx.fillStyle = '#7a5233';
+      ctx.beginPath(); ctx.ellipse(rx, ry-15, 9, 5.5, 0, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.arc(rx+9, ry-21, 3.6, 0, TAU); ctx.fill();
+      ctx.strokeStyle = '#5c3f26'; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.moveTo(rx+10, ry-24); ctx.lineTo(rx+13, ry-30); ctx.moveTo(rx+13, ry-30); ctx.lineTo(rx+16, ry-32);
+      ctx.moveTo(rx+8, ry-24); ctx.lineTo(rx+9, ry-31); ctx.moveTo(rx+9, ry-31); ctx.lineTo(rx+12, ry-34); ctx.stroke();
+      ctx.fillStyle = '#ff4444'; ctx.beginPath(); ctx.arc(rx+13, ry-20.5, 1.8, 0, TAU); ctx.fill();
+    }
+  }
+  if (d.snowmen){
+    for (let i = 0; i < d.snowmen && i < 4; i++){
+      const sx = x + w*d.snowX[i], sy = groundY;
+      ctx.fillStyle = '#f4f8ff';
+      ctx.beginPath(); ctx.arc(sx, sy-7, 7, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.arc(sx, sy-18, 5, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#20242e';
+      ctx.beginPath(); ctx.arc(sx-1.6, sy-19, 0.9, 0, TAU); ctx.arc(sx+1.8, sy-19, 0.9, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#ff8c3d';
+      ctx.beginPath(); ctx.moveTo(sx, sy-18); ctx.lineTo(sx+5, sy-17); ctx.lineTo(sx, sy-16.2); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#d22f2f'; ctx.fillRect(sx-5, sy-22.5, 10, 2.4); ctx.fillRect(sx-3, sy-27, 6, 5);
+    }
+  }
+}
+function drawHouse(h){
+  const x = h.x, w = h.w, ht = h.h, top = groundY - ht;
+  ctx.fillStyle = h.wall; ctx.fillRect(x, top, w, ht);
+  ctx.fillStyle = 'rgba(0,0,0,0.18)'; ctx.fillRect(x + w*0.72, top, w*0.28, ht);
+  const ax = x + w/2, eave = w/2 + 12;
+  ctx.fillStyle = h.roof;
+  ctx.beginPath(); ctx.moveTo(x-12, top); ctx.lineTo(ax, top - h.roofH); ctx.lineTo(x+w+12, top); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.8)'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(x-10, top-1); ctx.lineTo(ax, top-h.roofH-1); ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+  ctx.beginPath(); ctx.moveTo(ax, top-h.roofH-1); ctx.lineTo(x+w+10, top-1); ctx.stroke();
+  const cx0 = chimneyX(h), cy0 = roofYAt(h, cx0);
+  ctx.fillStyle = '#6e5343'; ctx.fillRect(cx0-9, cy0-22, 18, 24);
+  ctx.fillStyle = '#f2f6ff'; ctx.fillRect(cx0-11, cy0-26, 22, 5);
+  if (h.resolved === 'fail'){
+    ctx.fillStyle = 'rgba(15,15,20,0.42)';
+    ctx.beginPath(); ctx.moveTo(x-12, top); ctx.lineTo(ax, top-h.roofH); ctx.lineTo(x+w+12, top); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(20,16,14,0.8)'; ctx.lineWidth = 2;
+    for (const cr of h.cracks){
+      ctx.beginPath();
+      for (let i=0;i<cr.length;i++){ const px = x + cr[i].x, py = groundY + cr[i].y; i? ctx.lineTo(px,py) : ctx.moveTo(px,py); }
+      ctx.stroke();
+    }
+  }
+  if (h.dmg){
+    const sev = h.dmg;                                                  // impact damage from missed gifts
+    const hx0 = x + w*0.10, hx1 = x + w*0.36;
+    ctx.fillStyle = '#05060d';                                          // blown-out roof chunk (void)
+    ctx.beginPath(); ctx.moveTo(hx0, top - 1);
+    ctx.lineTo(x + w*0.16, top - h.roofH*0.30);
+    ctx.lineTo(x + w*0.24, top - h.roofH*0.46*sev/3);
+    ctx.lineTo(x + w*0.30, top - h.roofH*0.22);
+    ctx.lineTo(hx1, top - 1); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#c8c0b2'; ctx.lineWidth = 2;                     // pale charred splintered edge
+    ctx.beginPath(); ctx.moveTo(hx0, top - 1);
+    ctx.lineTo(x + w*0.16, top - h.roofH*0.30);
+    ctx.lineTo(x + w*0.24, top - h.roofH*0.46*sev/3);
+    ctx.lineTo(x + w*0.30, top - h.roofH*0.22);
+    ctx.lineTo(hx1, top - 1); ctx.stroke();
+    ctx.strokeStyle = '#d8c9a8'; ctx.lineWidth = 1.5;                   // broken rafter beams across the hole
+    ctx.beginPath();
+    ctx.moveTo(x + w*0.13, top - 2); ctx.lineTo(x + w*0.19, top - h.roofH*0.26);
+    ctx.moveTo(x + w*0.27, top - h.roofH*0.18); ctx.lineTo(x + w*0.33, top - 2);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(18,13,9,' + (0.42 + 0.16*sev) + ')';          // soot streak down the wall
+    ctx.fillRect(x + w*0.12, top + 5, 8 + w*0.30*sev/3, ht*0.55);
+    if (sev >= 2){ ctx.fillStyle = '#10162b'; ctx.fillRect(cx0-11, cy0-26, 13, 5); }  // chimney cap gone
+    for (let i=0;i<sev;i++){                                            // lazy smoke wisps
+      const yy = (G.t2*20 + i*37 + ((h.dmgT||0)*13) % 90) % 90;
+      const al = 0.5 - yy/220;
+      if (al <= 0) continue;
+      ctx.fillStyle = 'rgba(165,172,188,' + al + ')';
+      ctx.beginPath(); ctx.arc(cx0 + 14 + Math.sin(G.t2*1.7 + i*2.1)*8, cy0 - 28 - yy, 5 + yy/11, 0, TAU); ctx.fill();
+    }
+    if (sev >= 3 && (G.t2*2.4)%1 < 0.5){                                // ember flicker on the worst hit
+      ctx.fillStyle = '#ff7a3d';
+      ctx.fillRect(x + w*0.20, top - h.roofH*0.30, 3, 3);
+      ctx.fillStyle = '#ffd23d';
+      ctx.fillRect(x + w*0.26, top - h.roofH*0.40*sev/3, 2.4, 2.4);
+    }
+  }
+  const dw = 20, dx0 = x + w - 30;
+  ctx.fillStyle = '#3c2a1c'; ctx.fillRect(dx0, groundY-40, dw, 40);
+  ctx.fillStyle = '#d9b45b'; ctx.beginPath(); ctx.arc(dx0+dw-5, groundY-20, 1.8, 0, TAU); ctx.fill();
+  if (h.porchLamp){
+    const lg = ctx.createRadialGradient(dx0+dw+6, groundY-46, 2, dx0+dw+6, groundY-46, 26);
+    lg.addColorStop(0,'#ffe9a3'); lg.addColorStop(1,'rgba(255,233,163,0)');
+    ctx.fillStyle = lg; ctx.beginPath(); ctx.arc(dx0+dw+6, groundY-46, 26, 0, TAU); ctx.fill();
+  }
+  // mailbox at the roadside (drop zone for door-type gifts)
+  {
+    const mbx = x + w + 72 * wScale;
+    ctx.fillStyle = '#5d4630'; ctx.fillRect(mbx-2, groundY-34, 4, 34);
+    ctx.fillStyle = '#2b62c9';
+    ctx.beginPath(); ctx.moveTo(mbx-12, groundY-34); ctx.lineTo(mbx-12, groundY-52);
+    ctx.quadraticCurveTo(mbx, groundY-62, mbx+12, groundY-52); ctx.lineTo(mbx+12, groundY-34); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#d8dfeb'; ctx.fillRect(mbx-12, groundY-40, 24, 3);
+    ctx.fillStyle = '#d43a3a'; ctx.fillRect(mbx+9, groundY-56, 3, 14);   // raised flag
+    ctx.strokeStyle = 'rgba(0,0,0,0.35)'; ctx.lineWidth = 1; ctx.strokeRect(mbx-12, groundY-52, 24, 18);
+  }
+  const winCol = h.resolved === 'ok' ? '#ffdf8e' : (Math.sin(h.winLit*8) > -0.6 ? '#ffd97a' : '#8a6c34');
+  for (const [wx, wy] of [[x+14, top+16],[x+14, groundY-58]]){
+    if (wx > dx0 - 10) continue;
+    ctx.fillStyle = winCol; ctx.fillRect(wx, wy, 16, 18);
+    ctx.strokeStyle = 'rgba(40,26,16,0.9)'; ctx.lineWidth = 1.6; ctx.strokeRect(wx, wy, 16, 18);
+    ctx.beginPath(); ctx.moveTo(wx+8, wy); ctx.lineTo(wx+8, wy+18); ctx.moveTo(wx, wy+9); ctx.lineTo(wx+16, wy+9); ctx.stroke();
+  }
+  if (h.bonus && !h.bonusDone){                                    // gold star marking the 3-gift bonus home
+    ctx.fillStyle = '#ffd23d'; ctx.font = 'bold 16px system-ui'; ctx.textAlign = 'center';
+    ctx.fillText('\u2B50', x + w/2, top - h.roofH - 10); ctx.textAlign = 'left';
+  }
+  drawDeco(h, x, w, top);
+  if (h.yardTree){
+    const tx = h.treeX - h.x;
+    ctx.fillStyle = '#4a3121'; ctx.fillRect(x+tx-3, groundY-26, 6, 26);
+    ctx.fillStyle = '#28664a'; ctx.beginPath(); ctx.moveTo(x+tx-20, groundY-22); ctx.lineTo(x+tx, groundY-72); ctx.lineTo(x+tx+20, groundY-22); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.7)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x+tx-18, groundY-24); ctx.lineTo(x+tx, groundY-72); ctx.lineTo(x+tx+18, groundY-24); ctx.stroke();
+  }
+}
+function drawZoneMarker(){
+  if (G.phase !== 'play' || !G.target || !G.gift || !G.queue) return;
+  const z = zonePos(G.target, G.gift.zone);
+  const fam = G.queue.length > 1;
+  const col = fam ? '#ffd23d' : '#8dff8d';
+  const pulse = 0.6 + 0.4*Math.sin(G.t2*7);
+  ctx.strokeStyle = col; ctx.lineWidth = 3; ctx.globalAlpha = 0.55 + 0.35*pulse;
+  ctx.beginPath(); ctx.ellipse(z.x, z.y - (G.gift.zone==='chimney'?2:0), 26, 8, 0, 0, TAU); ctx.stroke();
+  ctx.globalAlpha = 1;
+  ctx.font = '16px system-ui'; ctx.textAlign = 'center';
+  ctx.fillText(G.gift.zone==='chimney' ? '🧦' : G.gift.zone==='door' ? '📫' : '🎀', z.x, z.y - (G.gift.zone==='chimney'?34:12));
+  if (fam){
+    ctx.fillStyle = '#ffd23d'; ctx.font = 'bold 15px system-ui';
+    ctx.fillText('⚡ RAPID ×' + G.queue.length, z.x, z.y - 54);
+  }
+}
+function drawFamilyMarkers(){
+  if (!G.queue || G.queue.length < 2 || !G.target) return;
+  ctx.textAlign = 'center'; ctx.font = 'bold 13px system-ui';
+  for (let qi = 1; qi < G.queue.length; qi++){
+    const q = G.queue[qi], z = zonePos(G.target, q.zone);
+    ctx.globalAlpha = 0.5 + 0.3*Math.sin(G.t2*6 + qi*1.7);
+    ctx.fillStyle = '#ffd23d';
+    ctx.fillText('\u2728', z.x, z.y - (q.zone === 'chimney' ? 46 : 24));
+    ctx.globalAlpha = 1;
+  }
+}
+function drawCone(){
+  const w = dropWindow();
+  if (!w || !G.gift) return;
+  const inW = G.sleigh.x >= w.lo && G.sleigh.x <= w.hi;
+  const cxr = G.sleigh.x + SPAWN_DX, gy = w.gy + 8;
+  const col = inW ? [141,255,141] : [173,216,255];
+  const grd = ctx.createLinearGradient(0, gy, 0, w.ty);
+  grd.addColorStop(0, `rgba(${col[0]},${col[1]},${col[2]},0.30)`);
+  grd.addColorStop(1, `rgba(${col[0]},${col[1]},${col[2]},0.06)`);
+  ctx.fillStyle = grd;
+  ctx.beginPath();
+  ctx.moveTo(cxr, gy);
+  ctx.lineTo(w.tx - G.gift.r*1.8, w.ty); ctx.lineTo(w.tx + G.gift.r*1.8, w.ty);
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = `rgba(${col[0]},${col[1]},${col[2]},0.85)`; ctx.lineWidth = 2;
+  ctx.setLineDash([6,5]); ctx.stroke(); ctx.setLineDash([]);
+  if (G.queue && G.queue.length > 1){                                  // honest preview cones for the upcoming gifts
+    for (let qi = 1; qi < G.queue.length; qi++){
+      const q = G.queue[qi], wq = dropWindowFor(q);
+      if (!wq || wq.hi < G.sleigh.x - 40) continue;
+      const pcx = G.sleigh.x + SPAWN_DX;
+      ctx.globalAlpha = 0.34 + 0.12*Math.sin(G.t2*5 + qi);
+      ctx.strokeStyle = 'rgba(255,210,61,0.85)';
+      ctx.beginPath(); ctx.moveTo(pcx, wq.gy + 8);
+      ctx.lineTo(wq.tx - q.gift.r*1.8, wq.ty); ctx.lineTo(wq.tx + q.gift.r*1.8, wq.ty);
+      ctx.closePath(); ctx.stroke(); ctx.globalAlpha = 1;
+    }
+  }
+  // honest preview arc if released now
+  ctx.strokeStyle = inW ? 'rgba(141,255,141,0.9)' : 'rgba(255,122,110,0.9)';
+  ctx.lineWidth = 1.6; ctx.beginPath();
+  let landed = false;
+  for (let i=0;i<=22;i++){
+    const tau = w.t * i/22;
+    const px = cxr + G.vx*tau + 0.5*G.wind*tau*tau;
+    const py = gy - 8 + G.sleigh.vy*tau + 0.5*CONFIG.g*tau*tau;
+    if (i===0) ctx.moveTo(px,py); else ctx.lineTo(px,py);
+    if (py >= groundY - 12) { landed = true;
+      ctx.moveTo(px-5, py); ctx.lineTo(px+5, py); }
+  }
+  ctx.stroke();
+}
+function drawDeer(x, y, sc, flee, nose){
+  ctx.save(); ctx.translate(x,y); ctx.scale(sc,sc);
+  const bob = Math.sin(G.t2*(flee?14:9)+x*0.05)*3;
+  ctx.translate(0, bob);
+  ctx.strokeStyle = '#8a6a4a'; ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.moveTo(18,-14); ctx.quadraticCurveTo(28,-26, 32,-30); ctx.stroke();
+  ctx.strokeStyle = '#a97e52';
+  ctx.beginPath(); ctx.moveTo(30,-34); ctx.lineTo(38,-42); ctx.moveTo(32,-32); ctx.lineTo(41,-33); ctx.moveTo(30,-34); ctx.lineTo(36,-26); ctx.stroke();
+  ctx.fillStyle = '#a97e52'; ctx.beginPath(); ctx.ellipse(0,-12, 22, 11, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#8a6a4a'; ctx.fillRect(-14,-6,4,12); ctx.fillRect(-4,-6,4,12); ctx.fillRect(6,-6,4,12); ctx.fillRect(14,-6,4,12);
+  ctx.fillStyle = '#a97e52'; ctx.beginPath(); ctx.ellipse(20,-20, 9, 6, 0.3, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#1d1d1d'; ctx.beginPath(); ctx.arc(25,-21, 1.6, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#d43a3a'; ctx.beginPath(); ctx.arc(20,-6, 3, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#f2f6ff'; ctx.beginPath(); ctx.ellipse(-20,-14, 6, 3, -0.5, 0, TAU); ctx.fill();
+  if (nose){
+    ctx.save();
+    ctx.fillStyle = 'rgba(255,80,50,0.28)'; ctx.beginPath(); ctx.arc(29,-23, 11, 0, TAU); ctx.fill();
+    ctx.shadowColor = 'rgba(255,70,45,1)'; ctx.shadowBlur = 14;
+    ctx.fillStyle = '#ff3b30'; ctx.beginPath(); ctx.arc(29,-23, 5.5, 0, TAU); ctx.fill();
+    ctx.shadowBlur = 5; ctx.beginPath(); ctx.arc(29,-23, 5.5, 0, TAU); ctx.fill(); ctx.restore();
+  }
+  ctx.restore();
+}
+// air traffic classes: size (half-extents), collision box, bob, speed multipliers (same-dir / oncoming), chevron glyph, death causes
+const AIRC = {
+  heli:  {hw:26, hh:14, cdx:40, cdy:22, amp:7, spdB:1.45, spdF:1.05, glyph:'🚁', fs:15, tag:['CLIPPED BY A NEWS HELICOPTER','HEAD-ON WITH A NEWS HELICO']},
+  jet:   {hw:34, hh:10, cdx:48, cdy:22, amp:5, spdB:2.2,  spdF:1.15, glyph:'✈',  fs:14, tag:['CLIPPED BY A CHARTER PLANE','HEAD-ON WITH THE MAIL PLANE']},
+  liner: {hw:48, hh:14, cdx:62, cdy:26, amp:5, spdB:2.1,  spdF:1.25, glyph:'✈',  fs:17, tag:['CLIPPED BY A DREAMLINER','HEAD-ON WITH A DREAMLINER']},
+  jumbo: {hw:68, hh:20, cdx:82, cdy:32, amp:3, spdB:2.35, spdF:1.35, glyph:'✈',  fs:21, tag:['CLIPPED BY A JUMBO JET','HEAD-ON WITH A CARGO JUMBO']},
+};
+// ---------------- street traffic: decorative 1980s-90s cars below the houses ----------------
+const CAR_KINDS = ['vic81','silverado86','accord98','taurus96','policivic97','granfury83'];
+let CAR_ROLL = 0;   // set per-car before draw so wheel spokes roll with travel
+function carWheel(x, hub){
+  ctx.fillStyle = '#0d1017'; ctx.beginPath(); ctx.arc(x, -5, 5.5, 0, TAU); ctx.fill();
+  ctx.fillStyle = hub || '#39415a'; ctx.beginPath(); ctx.arc(x, -5, 2.3, 0, TAU); ctx.fill();
+  const a = CAR_ROLL * 0.25 + x;   // rolling spoke cue (dir handled by the mirrored transform)
+  ctx.fillStyle = '#8b95ab'; ctx.fillRect(x + Math.cos(a) * 3.2 - 0.8, -5 + Math.sin(a) * 3.2 - 0.8, 1.6, 1.6);
+}
+function carGlass(x, y, w, h){ ctx.fillStyle = '#20335a'; ctx.fillRect(x, y, w, h);
+  ctx.fillStyle = 'rgba(180,210,255,0.16)'; ctx.fillRect(x, y, w * 0.45, h); }
+function carBumpers(xr, xf){ ctx.fillStyle = '#b9c2d4'; ctx.fillRect(xr, -10, 5, 4); ctx.fillRect(xf, -10, 5, 4); }
+function carLights(xFront, xRear){ ctx.fillStyle = '#ffe9a8'; ctx.fillRect(xFront, -14, 3, 3.5);
+  ctx.fillStyle = '#ff3b30'; ctx.fillRect(xRear, -14, 2.5, 3.5); }
+function carRR(x, y, w, h, r){ ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(x, y, w, h, r); else ctx.rect(x, y, w, h); ctx.fill(); }
+const CARART = {
+  // 1981 Ford LTD Crown Victoria — long formal sedan, cream w/ vinyl roof
+  vic81: { len: 62, draw(){
+    ctx.fillStyle = '#e4dac2'; ctx.fillRect(2, -17, 56, 9);
+    ctx.beginPath(); ctx.moveTo(15, -17); ctx.lineTo(19, -28); ctx.lineTo(43, -28); ctx.lineTo(47, -17); ctx.closePath(); ctx.fill();
+    carGlass(20, -26, 9, 8); carGlass(33, -26, 9, 8);
+    ctx.fillStyle = '#2c313f'; ctx.fillRect(18, -29.5, 25, 2.5);        // vinyl roof
+    ctx.fillStyle = '#8a8370'; ctx.fillRect(2, -11.5, 56, 1.2);
+    carBumpers(-1, 56); carLights(57.5, 1);
+    carWheel(14); carWheel(47);
+  }},
+  // 1986 Chevrolet Silverado — boxy OBS pickup, red two-tone
+  silverado86: { len: 62, draw(){
+    ctx.fillStyle = '#b3202e';
+    ctx.fillRect(4, -16, 22, 7);                                        // bed side
+    ctx.fillStyle = '#7c1520'; ctx.fillRect(4, -17.5, 22, 2.5);         // open bed rail cap
+    ctx.beginPath(); ctx.moveTo(26, -17); ctx.lineTo(26, -28); ctx.lineTo(43, -28); ctx.lineTo(45, -17); ctx.closePath(); ctx.fill();
+    ctx.fillRect(45, -18, 12, 4);                                       // hood
+    carGlass(29, -26, 12, 8);
+    ctx.fillStyle = '#e8edf5'; ctx.fillRect(4, -12.5, 52, 1.8);         // white two-tone stripe
+    carBumpers(0, 55); carLights(56, 2);
+    carWheel(13); carWheel(48);
+  }},
+  // 1998 Honda Accord Coupe — sleek low silver two-door
+  accord98: { len: 55, draw(){
+    ctx.fillStyle = '#c7cfdc'; ctx.fillRect(3, -15, 48, 7);
+    ctx.beginPath(); ctx.moveTo(16, -15); ctx.quadraticCurveTo(21, -25, 30, -25);
+    ctx.lineTo(37, -25); ctx.quadraticCurveTo(44, -24, 46, -15); ctx.closePath(); ctx.fill();
+    carGlass(24, -23, 13, 7); carGlass(16.5, -23, 6, 7);
+    ctx.fillStyle = '#96a0b3'; ctx.fillRect(3, -10.5, 48, 1.2);
+    ctx.fillStyle = '#96a0b3'; ctx.fillRect(1, -11, 5, 3.5); ctx.fillRect(47, -11, 5, 3.5);
+    carLights(49.5, 2);
+    carWheel(12, '#8f98ac'); carWheel(40, '#8f98ac');
+  }},
+  // 1996 Ford Taurus GL Wagon — the round "soap bar", long teal roof
+  taurus96: { len: 60, draw(){
+    ctx.fillStyle = '#2f7079'; carRR(2, -16, 54, 9, 4);
+    carRR(9, -26, 36, 11, 5);                                          // long rounded wagon cabin
+    carGlass(12, -24, 10, 7); carGlass(24, -24, 10, 7); carGlass(36, -24, 6, 7);
+    ctx.fillStyle = '#255a62'; ctx.fillRect(9, -16, 36, 1.5);
+    carBumpers(0, 52); carLights(54, 1.5);
+    carWheel(13); carWheel(43);
+  }},
+  // 1997 Ford Crown Victoria Police Interceptor — black & white, flashing bar
+  policivic97: { len: 62, draw(t2, ph){
+    ctx.fillStyle = '#12141a'; ctx.fillRect(2, -17, 56, 9);
+    ctx.beginPath(); ctx.moveTo(15, -17); ctx.lineTo(19, -28); ctx.lineTo(43, -28); ctx.lineTo(47, -17); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#e8edf5'; ctx.fillRect(29, -17, 16, 8);            // white front doors
+    carGlass(20, -26, 9, 8); carGlass(33, -26, 9, 8);
+    ctx.fillStyle = '#ffd23d'; ctx.save(); ctx.translate(37, -12.5); ctx.rotate(Math.PI/4);
+    ctx.fillRect(-1.7, -1.7, 3.4, 3.4); ctx.restore();                  // gold door seal
+    const on = (t2 * 3.2 + ph) % 1 < 0.5;
+    ctx.fillStyle = on ? '#ff3b30' : '#6d1a14'; ctx.fillRect(25, -31.5, 6, 3.5);
+    ctx.fillStyle = on ? '#173257' : '#3f8cff'; ctx.fillRect(31.5, -31.5, 6, 3.5);
+    ctx.fillStyle = '#1a1d26'; ctx.fillRect(56, -16, 3, 6);             // push bar
+    carLights(57.5, 1);
+    carWheel(14, '#20242e'); carWheel(47, '#20242e');
+  }},
+  // 1983 Plymouth Gran Fury police — boxy white body, black hood
+  granfury83: { len: 60, draw(t2, ph){
+    ctx.fillStyle = '#e8edf5'; ctx.fillRect(2, -17, 54, 9);
+    ctx.beginPath(); ctx.moveTo(14, -17); ctx.lineTo(17, -27); ctx.lineTo(41, -27); ctx.lineTo(44, -17); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#14161c'; ctx.fillRect(44, -18, 12, 4);            // black hood
+    carGlass(18, -25, 9, 7); carGlass(31, -25, 9, 7);
+    ctx.fillStyle = '#14161c'; ctx.fillRect(2, -11.5, 54, 1.6);         // rocker stripe
+    const on = (t2 * 3.2 + ph) % 1 >= 0.5;
+    ctx.fillStyle = on ? '#ff3b30' : '#6d1a14'; ctx.fillRect(24, -30.5, 6, 3.5);
+    ctx.fillStyle = on ? '#173257' : '#3f8cff'; ctx.fillRect(30.5, -30.5, 6, 3.5);
+    carBumpers(0, 53); carLights(56, 1);
+    carWheel(13); carWheel(44);
+  }},
+};
+function drawRoadCars(){
+  const rt = groundY + 12;
+  ctx.fillStyle = '#262b3a'; ctx.fillRect(G.camX - 20, rt, W + 40, 30);
+  ctx.fillStyle = 'rgba(235,242,255,0.5)'; ctx.fillRect(G.camX - 20, rt - 2, W + 40, 3);   // plowed snow bank
+  ctx.fillStyle = 'rgba(255,255,255,0.07)'; ctx.fillRect(G.camX - 20, rt + 27, W + 40, 3); // curb shade
+  ctx.fillStyle = 'rgba(10,12,20,0.35)'; ctx.fillRect(G.camX - 20, rt + 2, W + 40, 2);     // far road edge shade
+  for (const c of G.cars){
+    const M = CARART[c.kind]; if (!M) continue;
+    if (c.x + M.len < G.camX - 40 || c.x - M.len > G.camX + W + 40) continue;
+    let avoid = false;
+    for (const q of G.pursuit) if (q.kind === 'cop' && Math.abs(q.x - c.x) < 92){ avoid = true; break; }
+    if (avoid) continue;
+    CAR_ROLL = c.x;
+    ctx.save(); ctx.translate(c.x, rt + 26); ctx.scale(c.dir, 1); ctx.translate(-M.len / 2, 0);
+    M.draw(G.t2, c.ph);
+    ctx.restore();
+  }
+  // pursuit cruisers tail the sleigh down the street
+  for (const p of G.pursuit){
+    if (p.kind !== 'cop') continue;
+    if (p.x + 62 < G.camX - 40 || p.x - 62 > G.camX + W + 40) continue;
+    CAR_ROLL = p.x;
+    ctx.save(); ctx.translate(p.x, rt + 26); ctx.translate(-31, 0);
+    CARART.policivic97.draw(G.t2, p.ph);
+    ctx.restore();
+  }
+}
+function drawCopHeli(p, armed){
+  ctx.save(); ctx.translate(p.x, p.y + p.bob); ctx.scale(-1, 1);
+  // searchlight cone when armed
+  if (armed){
+    ctx.fillStyle = 'rgba(255,224,140,0.28)';
+    ctx.beginPath(); ctx.moveTo(8, 10); ctx.lineTo(-16, 110); ctx.lineTo(38, 110); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(255,246,205,0.16)';
+    ctx.beginPath(); ctx.moveTo(8, 10); ctx.lineTo(1, 110); ctx.lineTo(23, 110); ctx.closePath(); ctx.fill();
+  }
+  ctx.fillStyle = 'rgba(220,230,255,0.10)';
+  for (let i=1;i<=2;i++){ ctx.beginPath(); ctx.arc(-30 - i*12, 8+i*3, 3+i, 0, TAU); ctx.fill(); }
+  ctx.fillStyle = '#eef2fa'; ctx.beginPath(); ctx.ellipse(2, 0, 17, 10, 0, 0, TAU); ctx.fill();   // cabin
+  ctx.fillStyle = '#12141a'; ctx.fillRect(-4, 0, 20, 8);                                          // black lower half
+  ctx.fillStyle = '#173257'; ctx.fillRect(-4, 0.5, 20, 3);                                       // blue duty band
+  ctx.fillStyle = '#e8ecf5'; ctx.fillRect(-4, 3.6, 20, 1.2);                                     // white divider
+  ctx.fillStyle = '#d1273a'; ctx.fillRect(-4, 4.9, 20, 2.6);                                     // red pin band
+  ctx.fillStyle = '#dfe6f2'; ctx.beginPath(); ctx.moveTo(-12,-3); ctx.lineTo(-46,-2); ctx.lineTo(-46,2); ctx.lineTo(-12,3); ctx.closePath(); ctx.fill(); // tail boom
+  ctx.fillStyle = '#12141a'; ctx.fillRect(-46, -2, 12, 4);                                        // tail stripe
+  ctx.fillStyle = '#b8281f'; ctx.beginPath(); ctx.moveTo(-40,-2); ctx.lineTo(-47,-14); ctx.lineTo(-42,-14); ctx.lineTo(-36,-2); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#33405c'; ctx.beginPath(); ctx.arc(10,-2, 6, 0, TAU); ctx.fill();              // bubble cockpit
+  ctx.fillStyle = '#8fa2c8'; ctx.fillRect(-2,-14, 4, 4);                                          // mast
+  const on = (G.t2*4 + p.ph) % 1 < 0.5;
+  ctx.globalAlpha = 0.4;                                                                          // strobe glow halos
+  ctx.fillStyle = on ? '#ff3b30' : '#2a5fd0'; ctx.beginPath(); ctx.arc(5.5, 9, 4.5, 0, TAU); ctx.fill();
+  ctx.fillStyle = on ? '#2a5fd0' : '#3f8cff'; ctx.beginPath(); ctx.arc(11.5, 9, 4.5, 0, TAU); ctx.fill();
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = on ? '#ff3b30' : '#1c3f77'; ctx.fillRect(3, 7, 5.5, 3.5);                       // nose strobes
+  ctx.fillStyle = on ? '#173257' : '#3f8cff'; ctx.fillRect(9, 7, 5.5, 3.5);
+  ctx.strokeStyle = '#7d8db0'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(-8,10); ctx.lineTo(-8,14); ctx.moveTo(6,9); ctx.lineTo(6,14); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-14,14); ctx.lineTo(14,14); ctx.stroke();
+  const ta = Math.abs(Math.cos(G.t2*35 + p.ph)) * 8;
+  ctx.strokeStyle = 'rgba(40,52,80,0.9)'; ctx.beginPath(); ctx.moveTo(-47,-14-ta); ctx.lineTo(-47,-14+ta); ctx.stroke();
+  const cs = Math.cos(G.t2*30 + p.ph);
+  ctx.fillStyle = 'rgba(215,228,250,0.16)'; ctx.beginPath(); ctx.ellipse(0,-15, 36, 3, 0, 0, TAU); ctx.fill();
+  ctx.strokeStyle = '#2c3a5c'; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.moveTo(-36*cs, -15); ctx.lineTo(36*cs, -15); ctx.stroke();
+  ctx.restore();
+}
+function drawPoliceAir(){
+  for (const p of G.pursuit){
+    if (p.kind !== 'heli') continue;
+    if (p.x < G.camX - 140 || p.x > G.camX + W + 180) continue;
+    drawCopHeli(p, G.wanted > 75 && !p.retire);
+  }
+  for (const s of G.shots){
+    ctx.strokeStyle = 'rgba(255,224,138,0.85)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(s.x, s.y); ctx.lineTo(s.x - s.vx*0.045, s.y - s.vy*0.045); ctx.stroke();
+    ctx.fillStyle = '#ff5a4a'; ctx.fillRect(s.x - 1.5, s.y - 1.5, 3, 3);
+  }
+}
+function drawPlane(p){
+  const k = p.kind || 'jet';
+  if (k === 'heli') return drawHeli(p);
+  if (k === 'jumbo') return drawJumbo(p);
+  if (k === 'liner') return drawLiner(p);
+  return drawJet(p);
+}
+function drawJet(p){
+  ctx.save(); ctx.translate(p.x, p.y); ctx.scale(p.dir, 1);
+  for (let i=1;i<=3;i++){ ctx.fillStyle = 'rgba(220,230,255,'+(0.14/i).toFixed(2)+')';
+    ctx.beginPath(); ctx.arc(-40 - i*16, Math.sin(p.ph+i)*2, 3+i, 0, TAU); ctx.fill(); }
+  ctx.fillStyle = '#dfe6f2'; ctx.beginPath(); ctx.ellipse(0, 0, 30, 7, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#b8281f'; ctx.beginPath(); ctx.moveTo(-32,-2); ctx.lineTo(-30,-13); ctx.lineTo(-20,-13); ctx.lineTo(-22,-2); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#c9d4e8'; ctx.beginPath(); ctx.moveTo(-6,0); ctx.lineTo(14,-14); ctx.lineTo(21,-14); ctx.lineTo(6,0); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#33405c'; ctx.fillRect(8,-4, 11, 5);
+  ctx.strokeStyle = 'rgba(200,215,240,0.75)'; ctx.lineWidth = 2;
+  const pa = Math.abs(Math.cos(G.t2*28 + p.ph)) * 4;
+  ctx.beginPath(); ctx.moveTo(30+pa, -8); ctx.lineTo(30+pa, 8); ctx.stroke();
+  if ((G.t2*2.2 + p.ph) % 1 < 0.55){
+    ctx.save(); ctx.shadowColor = 'rgba(255,60,40,1)'; ctx.shadowBlur = 8;
+    ctx.fillStyle = '#ff4030'; ctx.beginPath(); ctx.arc(-24,-10, 2.4, 0, TAU); ctx.fill(); ctx.restore();
+  }
+  ctx.restore();
+}
+// news helicopter: bobbing bubble, spinning mast rotor + tail rotor, skids
+function drawHeli(p){
+  ctx.save(); ctx.translate(p.x, p.y); ctx.scale(p.dir, 1);
+  ctx.fillStyle = 'rgba(220,230,255,0.10)';
+  for (let i=1;i<=2;i++){ ctx.beginPath(); ctx.arc(-30 - i*12, 8+i*3, 3+i, 0, TAU); ctx.fill(); }
+  ctx.fillStyle = '#eef2fa'; ctx.beginPath(); ctx.ellipse(2, 0, 17, 10, 0, 0, TAU); ctx.fill();   // cabin
+  ctx.fillStyle = '#2b62c9'; ctx.fillRect(-16,-4, 2, 8);                                          // stripe
+  ctx.fillStyle = '#dfe6f2'; ctx.beginPath(); ctx.moveTo(-12,-3); ctx.lineTo(-46,-2); ctx.lineTo(-46,2); ctx.lineTo(-12,3); ctx.closePath(); ctx.fill(); // tail boom
+  ctx.fillStyle = '#b8281f'; ctx.beginPath(); ctx.moveTo(-40,-2); ctx.lineTo(-47,-14); ctx.lineTo(-42,-14); ctx.lineTo(-36,-2); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#33405c'; ctx.beginPath(); ctx.arc(10,-2, 6, 0, TAU); ctx.fill();              // bubble cockpit
+  ctx.fillStyle = '#8fa2c8'; ctx.fillRect(-2,-14, 4, 4);                                          // mast
+  // skids
+  ctx.strokeStyle = '#7d8db0'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(-8,10); ctx.lineTo(-8,14); ctx.moveTo(6,9); ctx.lineTo(6,14); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-14,14); ctx.lineTo(14,14); ctx.stroke();
+  // tail rotor (spinning)
+  const ta = Math.abs(Math.cos(G.t2*35 + p.ph)) * 8;
+  ctx.strokeStyle = 'rgba(40,52,80,0.9)'; ctx.beginPath(); ctx.moveTo(-47,-14-ta); ctx.lineTo(-47,-14+ta); ctx.stroke();
+  // main rotor: illusion via cos-scaled blade + disc smear
+  const cs = Math.cos(G.t2*30 + p.ph);
+  ctx.fillStyle = 'rgba(215,228,250,0.16)'; ctx.beginPath(); ctx.ellipse(0,-15, 36, 3, 0, 0, TAU); ctx.fill();
+  ctx.strokeStyle = '#2c3a5c'; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.moveTo(-36*cs, -15); ctx.lineTo(36*cs, -15); ctx.stroke();
+  if ((G.t2*2.2 + p.ph) % 1 < 0.55){
+    ctx.save(); ctx.shadowColor = 'rgba(255,60,40,1)'; ctx.shadowBlur = 8;
+    ctx.fillStyle = '#ff4030'; ctx.beginPath(); ctx.arc(0,-16, 2.2, 0, TAU); ctx.fill(); ctx.restore();
+  }
+  ctx.restore();
+}
+// 747-class jumbo: double-size twin-deck hump, 4 engines (2 visible), tall tail, contrail
+function drawJumbo(p){
+  ctx.save(); ctx.translate(p.x, p.y); ctx.scale(p.dir, 1);
+  ctx.fillStyle = 'rgba(235,242,255,0.22)'; ctx.fillRect(-230,-2, 147, 5);                       // contrail (touches tail)
+  ctx.fillStyle = 'rgba(235,242,255,0.10)'; ctx.fillRect(-340,-1, 112, 3);
+  ctx.strokeStyle = '#aebbdc'; ctx.lineWidth = 1.5;
+  ctx.fillStyle = '#e9eff8'; ctx.beginPath(); ctx.ellipse(0, 0, 78, 14, 0, 0, TAU); ctx.fill(); ctx.stroke();  // main deck
+  ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.ellipse(32, -15, 28, 10, 0, 0, TAU); ctx.fill(); ctx.stroke(); // upper-deck hump (contrast + outline)
+  ctx.fillStyle = '#b8281f'; ctx.beginPath(); ctx.moveTo(-60,-5); ctx.lineTo(-52,-46); ctx.lineTo(-30,-46); ctx.lineTo(-38,-3); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#c9d4e8'; ctx.beginPath(); ctx.moveTo(-10,5); ctx.lineTo(30,32); ctx.lineTo(46,32); ctx.lineTo(12,5); ctx.closePath(); ctx.fill(); // wing
+  ctx.fillStyle = '#33405c'; ctx.fillRect(16,8, 6, 8); ctx.fillRect(-12,10, 5, 8);               // pylons
+  ctx.fillStyle = '#33405c';                                                                    // big engines slung under wing
+  ctx.beginPath(); ctx.ellipse(20,20, 13, 8, 0, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(-9,22, 11, 7, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#9fb4d8';
+  ctx.beginPath(); ctx.ellipse(25,20, 4, 5, 0, 0, TAU); ctx.fill(); ctx.beginPath(); ctx.ellipse(-4,22, 3.4, 4, 0, 0, TAU); ctx.fill(); // fan faces
+  ctx.fillStyle = '#33486e';
+  for (let x=-42; x<=56; x+=10) ctx.fillRect(x, -3, 4, 4);                                       // main-deck windows
+  for (let x=16; x<=50; x+=9) ctx.fillRect(x, -17, 4, 4);                                        // upper-deck windows
+  ctx.fillStyle = '#b8281f'; ctx.fillRect(64,-7, 13, 9);                                         // nose stripe
+  if ((G.t2*2.2 + p.ph) % 1 < 0.55){
+    ctx.save(); ctx.shadowColor = 'rgba(255,60,40,1)'; ctx.shadowBlur = 10;
+    ctx.fillStyle = '#ff4030'; ctx.beginPath(); ctx.arc(-52,-44, 3, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.arc(46,32, 2.6, 0, TAU); ctx.fill(); ctx.restore();
+  }
+  ctx.restore();
+}
+// Dreamliner: sleek long tube, raked swept wing, big engine on pylon, raked tail
+function drawLiner(p){
+  ctx.save(); ctx.translate(p.x, p.y); ctx.scale(p.dir, 1);
+  ctx.fillStyle = 'rgba(235,242,255,0.14)'; ctx.fillRect(-148,-1, 102, 3);                       // contrail (touches tail)
+  ctx.strokeStyle = '#aebbdc'; ctx.lineWidth = 1.5;
+  ctx.fillStyle = '#eef3fb'; ctx.beginPath(); ctx.ellipse(0, 0, 52, 8, 0, 0, TAU); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#2b3a66'; ctx.beginPath(); ctx.moveTo(-44,-3); ctx.lineTo(-34,-26); ctx.lineTo(-22,-26); ctx.lineTo(-28,-1); ctx.closePath(); ctx.fill(); // raked tail
+  ctx.fillStyle = '#9fb0d4'; ctx.beginPath(); ctx.moveTo(-2,4); ctx.lineTo(30,30); ctx.lineTo(48,31); ctx.lineTo(14,4); ctx.closePath(); ctx.fill(); // big swept wing
+  ctx.fillStyle = '#33405c'; ctx.fillRect(20,8, 6, 10);                                          // pylon
+  ctx.fillStyle = '#1d2740'; ctx.beginPath(); ctx.ellipse(24,20, 12, 7.5, 0.12, 0, TAU); ctx.fill();   // gapper engine on wing
+  ctx.fillStyle = '#9fb4d8'; ctx.beginPath(); ctx.ellipse(29,20, 4, 5, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#2b3a66';
+  for (let x=-30; x<=36; x+=7) ctx.fillRect(x, -1.5, 3.2, 3.2);                                  // window band
+  ctx.fillStyle = '#2b3a66'; ctx.beginPath(); ctx.moveTo(34,-6); ctx.quadraticCurveTo(50,-8, 52,0); ctx.lineTo(38,2); ctx.closePath(); ctx.fill(); // raked nose
+  if ((G.t2*2.2 + p.ph) % 1 < 0.55){
+    ctx.save(); ctx.shadowColor = 'rgba(255,60,40,1)'; ctx.shadowBlur = 9;
+    ctx.fillStyle = '#ff4030'; ctx.beginPath(); ctx.arc(-34,-25, 2.6, 0, TAU); ctx.fill(); ctx.restore();
+  }
+  ctx.restore();
+}
+// full canonical team: Rudolph leads, then Dasher/Dancer, Prancer/Vixen, Comet/Cupid, Donner/Blitzen
+const DEER_SLOTS = [[120,-8],[94,10],[94,-28],[68,10],[68,-28],[42,10],[42,-28],[24,8],[24,-26]];
+function drawTeam(bob){
+  for (let i = DEER_SLOTS.length-1; i >= 0; i--){
+    const s = DEER_SLOTS[i];
+    const dy = bob ? Math.sin(G.t2*1.7 + i*0.9)*8 : 0;
+    drawDeer(G.sleigh.x + s[0]*wScale, G.sleigh.y + s[1]*wScale + dy, 0.62*wScale, false, i === 0);
+  }
+}
+function drawFleeingDeer(){ if (G.deer) for (const d of G.deer) drawDeer(d.x, d.y, 0.52, true, d.n); }
+function drawSleigh(){
+  if (G.phase === 'menu'){ drawTeam(true); }
+  else if (G.phase === 'doomed'){ drawFleeingDeer(); }
+  else if (G.phase === 'boom' || G.phase === 'over'){ drawFleeingDeer(); return; }
+  else { drawTeam(false); }
+  if (G.phase === 'boom' || G.phase === 'over') return;
+  ctx.save();
+  ctx.translate(G.sleigh.x, G.sleigh.y);
+  ctx.rotate(G.sleigh.tilt + (G.phase==='doomed' ? G.doomedT*1.4 : 0));
+  ctx.scale(0.8 * wScale, 0.8 * wScale);
+  ctx.strokeStyle = '#ffd23d'; ctx.lineWidth = 3.5;
+  ctx.beginPath(); ctx.moveTo(-34,18); ctx.quadraticCurveTo(-40,10,-30,10); ctx.moveTo(-34,18); ctx.lineTo(26,18); ctx.quadraticCurveTo(34,18,34,10); ctx.stroke();
+  ctx.fillStyle = '#b8281f';
+  ctx.beginPath(); ctx.moveTo(-30,8); ctx.quadraticCurveTo(-34,-16,-14,-16); ctx.lineTo(14,-16);
+  ctx.quadraticCurveTo(30,-16,28,4); ctx.quadraticCurveTo(26,10,16,10); ctx.lineTo(-22,10);
+  ctx.quadraticCurveTo(-30,10,-30,8); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = '#ffd23d'; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.moveTo(-30,-12); ctx.quadraticCurveTo(0,-22, 28,-8); ctx.stroke();
+  ctx.fillStyle = '#efe6d2'; ctx.beginPath(); ctx.arc(-6,-24, 10, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#c8342a'; ctx.beginPath(); ctx.moveTo(-17,-26); ctx.quadraticCurveTo(-8,-40, 6,-30); ctx.lineTo(4,-24); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(7,-31, 3.4, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#d43a3a'; ctx.beginPath(); ctx.arc(-14,-16, 9, 0.6, 3.6); ctx.arc(-16,-6, 12, 2.6, 4.6); ctx.fill();
+  ctx.strokeStyle = 'rgba(0,0,0,0.25)'; ctx.lineWidth = 5;
+  ctx.beginPath(); ctx.moveTo(24,2); ctx.lineTo(86,-4); ctx.moveTo(24,6); ctx.lineTo(96,4); ctx.stroke();
+  if (G.gift){
+    ctx.font = '17px system-ui'; ctx.textAlign = 'center';
+    ctx.fillText(G.gift.e, 0, 4);
+  }
+  ctx.restore();
+  if (Math.random() < 0.6) particles.push({x: G.sleigh.x - 26 + Math.random()*8, y: G.sleigh.y + Math.random()*12,
+    vx: -40, vy: 8, life: 0.5, t: 0, col: 'rgba(255,255,255,0.5)', size: 2+Math.random()*2, grav: -30});
+}
+function drawParticles(){
+  ctx.save();
+  for (const p of particles){
+    if (p.t < 0) continue;
+    const lf = p.t / p.life;
+    if (p.kind === 'fire'){
+      const r = p.r0 * (1 + 2.6*lf);
+      const grd = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
+      const whiteOut = Math.max(0, 1 - lf*2.2);
+      grd.addColorStop(0, `rgba(255,255,235,${(0.95*whiteOut + 0.25*(1-lf)).toFixed(3)})`);
+      grd.addColorStop(0.35, `rgba(255,214,110,${(0.85*(1-lf)).toFixed(3)})`);
+      grd.addColorStop(0.7, `rgba(255,110,40,${(0.55*(1-lf)).toFixed(3)})`);
+      grd.addColorStop(1, 'rgba(160,30,10,0)');
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = grd; ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, TAU); ctx.fill();
+    } else if (p.kind === 'ember'){
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = p.col; ctx.globalAlpha = 1 - lf; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(p.px ?? p.x, p.py ?? p.y); ctx.lineTo(p.x, p.y); ctx.stroke();
+      ctx.globalAlpha = 1;
+    } else if (p.kind === 'smoke'){
+      const r = p.r0 * (1 + 2.2*lf);
+      ctx.fillStyle = `rgba(64,66,78,${(0.30*(1-lf)).toFixed(3)})`;
+      ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, TAU); ctx.fill();
+      ctx.fillStyle = `rgba(48,48,58,${(0.20*(1-lf)).toFixed(3)})`;
+      ctx.beginPath(); ctx.arc(p.x+4, p.y-4, r*0.78, 0, TAU); ctx.fill();
+    } else if (p.kind === 'ring'){
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = `rgba(255,190,120,${(0.8*(1-lf)).toFixed(3)})`; ctx.lineWidth = 4*(1-lf)+1;
+      ctx.beginPath(); ctx.arc(p.x, p.y, 30 + 520*lf, 0, TAU); ctx.stroke();
+    } else {
+      ctx.globalAlpha = Math.max(0, 1 - lf); ctx.fillStyle = p.col;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, TAU); ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+  }
+  ctx.restore();
+  ctx.globalCompositeOperation = 'source-over';
+}
+function drawFalling(){
+  for (const f of G.fallings){
+    ctx.strokeStyle = 'rgba(255,226,120,0.5)'; ctx.lineWidth = 2; ctx.beginPath();
+    for (let i=0;i<f.trail.length;i++){ const gp = f.trail[i]; i? ctx.lineTo(gp.x,gp.y) : ctx.moveTo(gp.x,gp.y); }
+    ctx.stroke();
+    ctx.save(); ctx.translate(f.x, f.y); ctx.rotate(f.rot);
+    ctx.font = '24px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(f.gift.e, 0, 0);
+    ctx.restore();
+  }
+  ctx.textBaseline = 'alphabetic';
+  for (const d of deliveredVis){ ctx.font = '20px system-ui'; ctx.textAlign='center'; ctx.fillText(d.e, d.x, d.y); }
+}
+
+// ---------- Slayer-style logo ----------
+const GLYPHS = {
+  S: { w:50, polys:[[[46.0,13.0],[45.5,12.5],[45.5,12.0],[45.0,11.5],[44.5,10.5],[44.0,10.0],[43.5,9.0],[43.0,8.0],[42.5,7.5],[42.0,6.5],[41.0,6.0],[40.0,5.5],[39.0,5.0],[38.0,4.5],[36.5,4.5],[35.0,4.5],[33.0,4.0],[31.5,4.0],[29.5,4.0],[28.0,4.0],[26.0,4.0],[24.5,4.5],[23.0,4.5],[21.5,4.5],[20.0,5.0],[19.0,5.5],[17.5,5.5],[16.5,6.0],[15.5,6.5],[14.5,7.0],[14.0,8.0],[13.0,8.5],[12.5,9.0],[11.5,10.0],[11.0,10.5],[10.5,11.5],[10.0,12.0],[9.5,13.0],[9.5,13.5],[9.0,14.5],[9.0,15.5],[9.0,16.5],[9.0,17.5],[9.0,18.5],[9.0,19.5],[9.5,20.5],[9.5,21.5],[10.0,22.0],[10.0,23.0],[10.5,23.5],[10.5,24.5],[11.0,25.0],[11.5,25.5],[12.0,26.0],[12.5,26.5],[13.0,27.0],[13.5,27.5],[14.0,28.0],[14.5,28.0],[15.5,28.5],[16.0,29.0],[16.5,29.5],[17.5,29.5],[18.5,30.0],[19.0,30.0],[20.0,30.5],[21.0,30.5],[22.0,31.0],[22.5,31.0],[23.5,31.0],[24.5,31.5],[25.0,31.5],[26.0,32.0],[26.5,32.5],[27.5,32.5],[28.0,33.0],[29.0,33.0],[29.5,33.5],[30.0,34.0],[31.0,34.0],[31.5,34.5],[32.0,35.0],[32.5,35.0],[33.5,35.5],[34.0,36.0],[34.5,36.5],[35.5,37.0],[36.0,37.5],[36.5,38.0],[37.0,38.5],[38.0,39.0],[38.5,40.0],[39.0,40.5],[39.5,41.0],[40.0,41.5],[40.5,42.5],[41.0,43.0],[41.5,43.5],[42.0,44.5],[42.0,45.0],[42.5,46.0],[42.5,46.5],[43.0,47.5],[43.0,48.0],[43.5,49.0],[43.5,49.5],[44.0,50.5],[44.0,51.0],[44.0,52.0],[44.0,53.0],[44.0,53.5],[44.0,54.5],[44.0,55.0],[44.0,56.0],[44.0,56.5],[44.0,57.5],[44.0,58.0],[43.5,59.0],[43.5,59.5],[43.5,60.5],[43.0,61.0],[42.5,61.5],[42.5,62.5],[42.0,63.0],[41.5,64.0],[41.0,64.5],[40.5,65.0],[40.0,66.0],[39.5,66.5],[39.0,67.0],[38.5,68.0],[37.5,68.5],[37.0,69.0],[36.5,69.5],[35.5,70.0],[35.0,70.5],[34.0,71.0],[33.0,71.5],[32.0,72.0],[31.5,72.0],[30.5,72.5],[29.5,73.0],[28.5,73.5],[28.0,73.5],[27.0,74.0],[26.0,74.5],[25.5,74.5],[24.5,75.0],[23.5,75.5],[22.5,75.5],[22.0,76.0],[21.0,76.0],[20.0,76.5],[19.5,77.0],[18.5,77.0],[17.5,77.5],[17.0,78.0],[16.5,78.5],[15.5,79.0],[15.0,79.5],[14.0,80.0],[13.5,80.5],[13.0,81.0],[12.5,81.5],[12.0,82.0],[11.5,82.5],[11.0,83.0],[10.5,83.5],[10.0,84.0],[9.5,84.5],[9.5,85.0],[9.0,85.5],[9.0,86.5],[9.0,87.0],[8.5,87.5],[8.5,88.0],[8.5,89.0],[8.5,89.5],[8.5,90.0],[9.0,90.5],[9.0,91.0],[9.5,91.5],[9.5,92.0],[10.0,92.5],[10.5,93.0],[11.5,93.5],[12.0,94.0],[12.5,94.5],[13.0,95.0],[14.0,95.0],[14.5,95.5],[14.5,96.0],[15,96]]], spikes:[], ticks:[[46,7,46,19]] },
+  L: { w:42, polys:[[[12,8],[12,80],[42,80]]], spikes:[[12,80],[42,80]], ticks:[] },
+  E: { w:42, polys:[[[42,8],[10,8],[10,80],[42,80]],[[10,44],[34,44]]], spikes:[[10,80],[42,80]], ticks:[] },
+  I: { w:16, polys:[[[8,8],[8,80]],[[1,12],[15,12]],[[1,76],[15,76]]], spikes:[[8,80]], desc:[8,80,12], ticks:[] },
+  G: { w:52, polys:[[[50,10],[10,10],[10,80],[46,80],[46,48],[28,48]]], spikes:[[10,80],[26,80],[46,80]], ticks:[[50,4,50,16]] },
+  H: { w:44, polys:[[[10,8],[10,90]],[[42,8],[42,90]],[[10,46],[42,46]]], spikes:[[10,90],[42,90]], ticks:[] },
+  R: { w:46, polys:[[[10,84],[10,8],[42,8],[42,42],[10,42]],[[26,42],[46,84]]], spikes:[[10,84],[46,84]], ticks:[] },
+};
+function drawSlayerLogo(cx, cy, s, tagline){
+  const word = 'SLEIGHER';
+  let total = 0;
+  for (const ch of word) total += GLYPHS[ch].w + 1;
+  ctx.save();
+  ctx.translate(cx - total*s/2, cy);
+  ctx.scale(s, s);
+  ctx.transform(1, 0, -0.13, 1, 0.13*56, 0);   // slight forward italic lean
+  ctx.lineJoin = 'miter'; ctx.lineCap = 'butt';
+  const RED = '#c9102e', SHDW = 'rgba(0,0,0,0.85)';
+  // speed rules through the wordmark (with their own drop shadow)
+  const paintRules = (ox, oy, color, lw) => {
+    ctx.strokeStyle = color; ctx.lineWidth = lw;
+    ctx.beginPath();
+    ctx.moveTo(-26+ox, 60+oy); ctx.lineTo(total+26+ox, 60+oy);
+    ctx.moveTo(-40+ox, 98+oy); ctx.lineTo(total+40+ox, 98+oy);
+    ctx.moveTo(-40+ox, 98+oy); ctx.lineTo(-58+ox, 98+oy);
+    ctx.moveTo(total+40+ox, 98+oy); ctx.lineTo(total+58+ox, 98+oy);
+    ctx.stroke();
+  };
+  paintRules(4, 5, SHDW, 3);
+  paintRules(0, 0, RED, 2.2);
+  let gx = 0;
+  for (const ch of word){
+    const gl = GLYPHS[ch];
+    const strokeAll = (color, lw, ox, oy) => {
+      ctx.strokeStyle = color; ctx.lineWidth = lw;
+      for (const poly of gl.polys){
+        ctx.beginPath();
+        for (let i=0;i<poly.length;i++){ const p = poly[i]; i? ctx.lineTo(gx+p[0]+ox, p[1]+oy) : ctx.moveTo(gx+p[0]+ox, p[1]+oy); }
+        ctx.stroke();
+      }
+      for (const t of gl.ticks){ ctx.beginPath(); ctx.moveTo(gx+t[0]+ox, t[1]+oy); ctx.lineTo(gx+t[2]+ox, t[3]+oy); ctx.stroke(); }
+      for (const sp of gl.spikes){
+        ctx.fillStyle = color;
+        ctx.beginPath(); ctx.moveTo(gx+sp[0]-5+ox, sp[1]+oy); ctx.lineTo(gx+sp[0]+5+ox, sp[1]+oy); ctx.lineTo(gx+sp[0]+ox, sp[1]+16+oy); ctx.closePath(); ctx.fill();
+      }
+      if (gl.desc){ ctx.beginPath(); ctx.moveTo(gx+gl.desc[0]+ox, gl.desc[1]+oy); ctx.lineTo(gx+gl.desc[0]+ox, gl.desc[1]+gl.desc[2]+oy); ctx.stroke(); }
+    };
+    strokeAll(SHDW, 12.5, 4, 5);            // Slayer-style drop shadow
+    strokeAll(RED, 8, 0, 0);                // solid red body
+    gx += gl.w + 1;
+  }
+  ctx.restore();
+  if (tagline){
+    ctx.fillStyle = '#c7d2e8'; ctx.font = `${Math.round(13*s+4)}px system-ui`;
+    ctx.textAlign = 'center'; ctx.letterSpacing = '6px';
+    ctx.fillText('★  REIGN IN SNOW  ★', cx, cy + 108*s + 26);
+    ctx.letterSpacing = '0px';
+  }
+}
+
+// ---------- HUD / overlays ----------
+function panel(x, y, w, h){
+  ctx.fillStyle = 'rgba(6,10,26,0.72)';
+  ctx.strokeStyle = 'rgba(255,255,255,0.16)'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.roundRect(x, y, w, h, 10); ctx.fill(); ctx.stroke();
+}
+function drawHUD(){
+  // miniaturize the chrome: compact on phones, tightened on desktop
+  const hs = (window.matchMedia && window.matchMedia('(pointer:coarse)').matches) || W < 760 ? 0.6 : 0.8;
+  ctx.save(); ctx.scale(hs, hs);
+  panel(14, 12, 260, 74);
+  ctx.fillStyle = '#e8eefc'; ctx.font = 'bold 12px system-ui'; ctx.textAlign = 'left';
+  ctx.fillText('CHRISTMAS SPIRIT', 26, 32);
+  ctx.fillStyle = '#8fa2c8'; ctx.font = '11px system-ui';
+  ctx.fillText('LV ' + G.level + ' · ' + G.cfg.name, 26, 80);
+  const bx = 26, by = 40, bw = 236, bh = 16;
+  ctx.fillStyle = '#1a2440'; ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, 8); ctx.fill();
+  const frac = G.spirit/100;
+  const grd = ctx.createLinearGradient(bx,0,bx+bw,0);
+  grd.addColorStop(0,'#2f9e57'); grd.addColorStop(0.6,'#7ad36a'); grd.addColorStop(1,'#d8f0a0');
+  ctx.fillStyle = frac < 0.28 ? '#d84a3d' : grd;
+  ctx.beginPath(); ctx.roundRect(bx, by, Math.max(4, bw*frac), bh, 8); ctx.fill();
+  ctx.setLineDash([3,3]); ctx.strokeStyle = '#ffd23d';
+  ctx.beginPath(); ctx.moveTo(bx + bw*0.6, by-3); ctx.lineTo(bx + bw*0.6, by+bh+3); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = '#0a0f22'; ctx.font = 'bold 11px system-ui'; ctx.textAlign = 'center';
+  ctx.fillText(Math.round(G.spirit) + '%  (need > 60%)', bx + bw/2, by + 12);
+
+  const bagW = 132;
+  panel(14, 94, bagW, 40);
+  ctx.fillStyle = '#ffe66d'; ctx.font = 'bold 14px system-ui'; ctx.textAlign = 'left';
+  ctx.fillText('🎁 BAG ×' + G.bagLeft, 26, 120);
+
+  if (G.phase === 'play' && (G.gift || G.fallings.length) && G.cfg){
+    panel(14, 142, 260, 86);
+    if (G.gift){
+      ctx.font = '34px system-ui'; ctx.textAlign = 'left'; ctx.fillText(G.gift.e, 26, 182);
+      ctx.fillStyle = '#e8eefc'; ctx.font = 'bold 15px system-ui'; ctx.fillText(G.gift.name, 70, 168);
+      ctx.fillStyle = '#9fe0ff'; ctx.font = '12px system-ui';
+      ctx.fillText('DELIVER TO → ' + (G.gift.zone==='chimney'?'CHIMNEY':G.gift.zone==='door'?'MAILBOX':'BACK YARD'), 70, 186);
+      if (G.queue && G.queue.length > 1){
+        ctx.fillStyle = '#ffd23d'; ctx.font = 'bold 12px system-ui';
+        ctx.fillText('QUICK! ' + G.queue.length + ' gifts for this home', 26, 208);
+      } else {
+        ctx.fillStyle = '#8fa2c8'; ctx.font = '11px system-ui';
+        ctx.fillText('RELEASE (SPACE) INSIDE THE CONE', 26, 208);
+      }
+    } else {
+      ctx.fillStyle = '#8fa2c8'; ctx.font = '12px system-ui'; ctx.textAlign = 'left';
+      ctx.fillText('DROPPING… next gift loading', 26, 176);
+      if (G.queue && G.queue.length) { ctx.fillStyle = '#ffd23d'; ctx.font = 'bold 13px system-ui'; ctx.fillText('⚡ TAP AGAIN — ' + G.queue.length + ' LEFT AT THIS HOME', 26, 200); }
+    }
+  }
+  ctx.restore();
+  // right-hand column scales toward the right edge
+  ctx.save(); ctx.translate(W * (1 - hs), 0); ctx.scale(hs, hs);
+  panel(W-190, 12, 176, 92);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#ffe66d'; ctx.font = 'bold 20px system-ui'; ctx.fillText(String(G.score).padStart(6,'0'), W-26, 40);
+  ctx.fillStyle = '#9fd4a0'; ctx.font = '12px system-ui'; ctx.fillText('DELIVERED ' + G.delivered, W-26, 60);
+  ctx.fillStyle = '#ff9a8e'; ctx.fillText('MISSED ' + G.misses + '  SKIPPED ' + G.skips, W-26, 76);
+  ctx.fillStyle = '#8fa2c8'; ctx.fillText('STREAK ' + G.streak, W-26, 92);
+  const wd = G.wind >= 0 ? '→' : '←';
+  panel(W-190, 112, 176, 30);
+  ctx.fillStyle = '#9fe0ff'; ctx.font = '12px system-ui';
+  ctx.fillText('WIND ' + wd + ' ' + Math.abs(Math.round(G.wind)), W-26, 132);
+  if ((G.spdTgt || 1) !== 1){
+    panel(W-190, 150, 176, 30);
+    ctx.fillStyle = G.spdTgt > 1 ? '#ffd23d' : '#9fe0ff'; ctx.font = '12px system-ui';
+    ctx.fillText('SPEED ×' + (G.spdTgt > 1 ? '2' : '½') + (G.vx !== undefined && Math.abs(G.vx / Math.min(340, G.cfg.speed + G.delivered*2.4) - G.spdTgt) > 0.06 ? '…' : ''), W-26, 170);
+  }
+  if (G.wanted >= 1){
+    const wy = ((G.spdTgt || 1) !== 1) ? 188 : 150;
+    panel(W-190, wy, 176, 34);
+    const hot = G.wanted > 75;
+    ctx.textAlign = 'right'; ctx.font = 'bold 11px system-ui';
+    ctx.fillStyle = (hot && (G.t2*4)%1 < 0.5) ? '#ff3b30' : (G.wanted >= 45 ? '#ffd23d' : '#9fe0ff');
+    ctx.fillText('WANTED ' + Math.round(G.wanted) + '%', W-26, wy+13);
+    ctx.fillStyle = 'rgba(255,255,255,0.15)'; ctx.fillRect(W-182, wy+19, 100, 6);
+    ctx.fillStyle = hot ? '#ff3b30' : G.wanted >= 45 ? '#ffd23d' : '#8fa2c8';
+    ctx.fillRect(W-182, wy+19, G.wanted, 6);
+    ctx.font = '10px system-ui'; ctx.textAlign = 'left';
+    for (let i=0;i<5;i++){
+      ctx.fillStyle = G.wanted >= (i+1)*20 - 4 ? '#ffd23d' : 'rgba(255,255,255,0.18)';
+      ctx.fillText('★', W-76 + i*11, wy+25);
+    }
+    if (G.hits > 0){
+      ctx.fillStyle = '#ff9a8e'; ctx.font = '10px system-ui';
+      ctx.fillText('HITS ' + Math.min(G.hits, CONFIG.hitsMax) + '/' + CONFIG.hitsMax, W-182, wy+13);
+    }
+  }
+  ctx.restore();
+  // floats
+  for (const f of floats){
+    ctx.globalAlpha = Math.max(0, 1 - f.t/1.4);
+    ctx.fillStyle = f.col; ctx.font = 'bold 15px system-ui'; ctx.textAlign = 'center';
+    ctx.fillText(f.txt, f.x, f.y - f.t*36);
+    ctx.globalAlpha = 1;
+  }
+  if (G.t - G.bannerT < 2.8 && G.phase === 'play'){
+    const a = (G.t - G.bannerT) < 0.4 ? (G.t - G.bannerT)/0.4 : G.t - G.bannerT > 2.2 ? (2.8-(G.t-G.bannerT))/0.6 : 1;
+    ctx.globalAlpha = Math.max(0,a);
+    const bf = Math.max(17, Math.min(30, Math.round(W * 0.045)));
+    ctx.fillStyle = '#fff'; ctx.font = 'bold ' + bf + 'px system-ui'; ctx.textAlign = 'center';
+    ctx.fillText('LEVEL ' + G.level + ' — ' + G.cfg.name, W/2, H*0.28);
+    ctx.font = '14px system-ui'; ctx.fillStyle = '#cdd8ef';
+    ctx.fillText('deliver the whole bag · keep spirit above 60%', W/2, H*0.28 + bf + 4);
+    ctx.globalAlpha = 1;
+  }
+}
+const BACKSTORY = "You're Santa and you're delivering the goods tonight! Drop the gifts accurately to keep up the Christmas Spirit. Otherwise, you'll anger the locals, and eventually get the police involved! Keep your eyes open for air traffic, too, since the FAA doesn't have a copy of your flight plan.";
+function menuBlock(W, H){
+  // one layout for both drawMenu and tutBtnRect so text and pill can never diverge
+  const k0 = clamp(W/700, 0.62, 1.25);
+  ctx.font = 'bold 13px system-ui';
+  const back = wrapText(BACKSTORY, Math.min(W - 60, 880));
+  const wideBottom = H*0.30 + 108*k0 + 80 + back.length*19 + 12 + 8*22;
+  const compact = H < 560 || W < 760 || (H*0.815 - 18) < wideBottom;
+  let b;
+  if (compact){
+    ctx.font = 'bold 10.5px system-ui';
+    const backC = wrapText(BACKSTORY, Math.min(W - 36, 940));
+    const k = k0 * 0.72, logoY = H*0.21;
+    const tagY = logoY + 108*k + 56, backY = tagY + 22;
+    const tStart = backY + backC.length*15 + 8;
+    b = { compact:true, k, logoY, tagY, back:backC, backY, backStep:15, backFont:10.5,
+          tStart, tipsN:3, step:17, pillH:26, pillW: Math.min(560, W - 20), pillY: tStart + 3*17 + 12 };
+  } else {
+    const k = k0, logoY = H*0.30;
+    const tagY = logoY + 108*k + 56, backY = logoY + 108*k + 80;
+    b = { compact:false, k, logoY, tagY, back, backY, backStep:19, backFont:13,
+          tStart: backY + back.length*19 + 12, tipsN:8, step:22, pillH:30, pillW: Math.min(560, W - 20), pillY: H*0.815 - 18 };
+  }
+  // never let the CTA fall off the bottom edge
+  b.pillY = Math.min(b.pillY, H - 12 - (b.compact ? 24 : 30) - b.pillH);
+  return b;
+}
+function tutBtnRect(W, H){
+  const b = menuBlock(W, H);
+  return { x: W/2 - b.pillW/2, y: b.pillY, w: b.pillW, h: b.pillH };
+}
+function drawMenu(){
+  ctx.fillStyle = 'rgba(4,6,18,0.72)'; ctx.fillRect(0,0,W,H);
+  const B = menuBlock(W, H);
+  const compact = B.compact;
+  drawSlayerLogo(W/2, B.logoY, B.k, true);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#e8eefc';
+  fitText('FLY THE SLEIGH \u00B7 DELIVER THE PRESENTS \u00B7 AVOID OTHER AIR TRAFFIC', W/2, B.tagY, (p)=>'bold '+p+'px system-ui', compact ? 13 : 16, W - 24, 9);
+  // the backstory first — cream italics ahead of the controls
+  ctx.fillStyle = '#ffd9a0';
+  B.back.forEach((L,i)=>fitText(L, W/2, B.backY + i*B.backStep, (p)=>'italic '+p+'px system-ui', B.backFont, W - 44, 8));
+  const allLines = [
+    '\u25B2/\u25BC or W/S \u2014 altitude \u00B7 \u25C0/\u25B6 or A/D \u2014 half / double speed',
+    'SPACE \u2014 release gift \u00B7 each level = one bag of gifts',
+    'Drop in the cone: \uD83C\uDF81 delivered +5% \u00B7 missed \u22128% \u00B7 never delivered \u22124%',
+    '\u26A1 Some homes want 2\u20133 gifts \u2014 slow down, every gold cone is its own wider window',
+    'Climb over pines, cell towers and skyscrapers \u2014 hit one and the run ends',
+    'Shared airspace: \uD83D\uDE81 helis, jets, dreamliners & jumbos never yield \u2014 chevrons warn you',
+    'Decorate the \u2B50 bonus home with 3 gifts in the cones for a Raising Spirits bonus',
+    'Finish the bag with spirit above 60% to clear the level',
+  ];
+  const lines = compact ? allLines.slice(0, B.tipsN) : allLines;
+  const step = B.step;
+  ctx.fillStyle = '#aebadf';
+  lines.forEach((L,i)=>fitText(L, W/2, B.tStart + i*step, (p)=>p+'px system-ui', compact ? 11.5 : 13, W - 24, 8));
+  window.TUTBTN = tutBtnRect(W, H);
+  ctx.fillStyle = 'rgba(10,26,38,0.9)';
+  ctx.strokeStyle = Math.sin(G.t2*4) > -0.3 ? '#7ad7ff' : '#3d5a75';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.rect(window.TUTBTN.x, window.TUTBTN.y, window.TUTBTN.w, window.TUTBTN.h); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#7ad7ff';
+  fitText('T OR TAP HERE \u2014 TRAINING SCHOOL (NEW PILOTS)', W/2, window.TUTBTN.y + (compact ? 18 : 20), (p)=>'bold '+p+'px system-ui', compact ? 13 : 15, window.TUTBTN.w, 9);
+  ctx.fillStyle = Math.sin(G.t2*5) > 0 ? '#ffd23d' : '#fff';
+  ctx.font = 'bold ' + (compact ? 17 : 20) + 'px system-ui';
+  ctx.fillText('SPACE OR TAP TO FLY', W/2, window.TUTBTN.y + window.TUTBTN.h + (compact ? 24 : 30));
+  // fullscreen affordance (top-right; hidden when the OS bar can't be removed)
+  ctx.save();
+  const fr = fsRect();
+  ctx.font = 'bold 12px system-ui'; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = 'rgba(125,211,252,0.85)';
+  ctx.fillText(fsActive() ? '\u2715 EXIT FULLSCREEN' : '\u26F6 FULLSCREEN (F)', W - 12, fr.y + fr.h/2);
+  if (fsToast){
+    ctx.textAlign = 'center'; ctx.fillStyle = '#ffd23d';
+    ctx.fillText(fsToast.msg, W/2, fr.y + fr.h + 16);
+  }
+  ctx.restore();
+}
+function drawOver(){
+  ctx.fillStyle = 'rgba(8,4,6,0.78)'; ctx.fillRect(0,0,W,H);
+  drawSlayerLogo(W/2, H*0.24, clamp(W/900, 0.5, 0.9), false);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ff7a6e'; ctx.font = 'bold 30px system-ui';
+  ctx.fillText(G.crashCause || 'THE RUN IS OVER', W/2, H*0.46);
+  ctx.fillStyle = '#e8eefc'; ctx.font = '16px system-ui';
+  ctx.fillText('The sleigh went down in a fireball. 💥 The reindeer are fine.', W/2, H*0.46 + 30);
+  ctx.fillStyle = '#cdd8ef'; ctx.font = '14px system-ui';
+  ctx.fillText('SCORE ' + G.score + '  ·  LEVEL ' + G.level + '  ·  DELIVERED ' + G.delivered + '  ·  MISSED ' + G.misses + '  ·  SKIPPED ' + G.skips, W/2, H*0.46 + 60);
+  ctx.fillStyle = Math.sin(G.t2*5) > 0 ? '#ffd23d' : '#fff';
+  ctx.font = 'bold 18px system-ui';
+  ctx.fillText('ENTER OR TAP — RESTART FROM LEVEL 1', W/2, H*0.68);
+}
+function drawLevelClear(){
+  ctx.fillStyle = 'rgba(4,12,10,0.78)'; ctx.fillRect(0,0,W,H);
+  drawSlayerLogo(W/2, H*0.22, clamp(W/1000, 0.45, 0.8), false);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#8dff8d'; ctx.font = 'bold 34px system-ui';
+  ctx.fillText('LEVEL ' + G.level + ' CLEARED — NICE LIST', W/2, H*0.46);
+  ctx.fillStyle = '#cdd8ef'; ctx.font = '15px system-ui';
+  ctx.fillText('Spirit ' + Math.round(G.spirit) + '% carries into the next night · SCORE ' + G.score, W/2, H*0.46 + 30);
+  if (G.gotSpiritAward){ ctx.fillStyle = '#ffe66d'; ctx.font = 'bold 15px system-ui';
+    ctx.fillText('\uD83C\uDFC6 RAISING SPIRITS \u2014 the bonus home shines with 3 gifts delivered', W/2, H*0.46 + 56); }
+  ctx.fillStyle = Math.sin(G.t2*5) > 0 ? '#ffd23d' : '#fff';
+  ctx.font = 'bold 18px system-ui';
+  ctx.fillText('ENTER OR TAP — LEVEL ' + (G.level+1) + ': ' + levelCfg(G.level+1).name, W/2, H*0.60);
+}
+function drawLevelFail(){
+  ctx.fillStyle = 'rgba(14,8,4,0.8)'; ctx.fillRect(0,0,W,H);
+  drawSlayerLogo(W/2, H*0.22, clamp(W/1000, 0.45, 0.8), false);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ffb06e'; ctx.font = 'bold 32px system-ui';
+  ctx.fillText('SPIRIT TOO LOW — ' + Math.round(G.spirit) + '%', W/2, H*0.46);
+  ctx.fillStyle = '#cdd8ef'; ctx.font = '15px system-ui';
+  ctx.fillText('The bag is empty but you need more than 60% to save Christmas. Refly level ' + G.level + '.', W/2, H*0.46 + 30);
+  ctx.fillStyle = Math.sin(G.t2*5) > 0 ? '#ffd23d' : '#fff';
+  ctx.font = 'bold 18px system-ui';
+  ctx.fillText('ENTER OR TAP — REFLY LEVEL ' + G.level, W/2, H*0.60);
+}
+
+function render(){
+  if (!G) return;
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  ctx.clearRect(0,0,W,H);
+  if (G.shake > 0){
+    ctx.translate((Math.random()*2-1)*G.shake*0.6, (Math.random()*2-1)*G.shake*0.6);
+  }
+  drawBackground();
+  ctx.save();
+  ctx.translate(-G.camX, 0);
+  for (const o of G.obstacles){
+    if (o.x + o.w < G.camX - 60 || o.x > G.camX + W + 60) continue;
+    if (o.type === 'tree') drawTreeBig(o);
+    else if (o.type === 'tower') drawTower(o);
+    else drawSky(o);
+  }
+  if (G.planes) for (const p of G.planes) drawPlane(p);
+  for (const h of G.houses){
+    if (h.x + h.w < G.camX - 160 || h.x > G.camX + W + 160) continue;
+    drawHouse(h);
+  }
+  drawRoadCars();
+  drawZoneMarker(); drawFamilyMarkers();
+  if (G.phase === 'play' && !G.paused) drawCone();
+  drawFalling();
+  drawParticles();
+  drawSleigh();   // handles every phase internally (menu formation, fleeing herd in doomed/boom/over)
+  drawPoliceAir();
+  ctx.restore();
+  // off-screen air-traffic warning chevrons
+  if (G.phase === 'play' && G.planes && G.planes.length){
+    ctx.textAlign = 'center';
+    for (const p of G.planes){
+      const sxp = p.x - G.camX;
+      if (sxp > -10 && sxp < W + 10) continue;
+      if (Math.abs(p.x - G.sleigh.x) > 1150) continue;
+      if ((G.t2*3 + p.ph) % 1 > 0.6) continue;
+      const A = AIRC[p.kind] || AIRC.jet;
+      ctx.fillStyle = p.kind === 'jumbo' ? '#ff3a2e' : '#ff5a4a';
+      ctx.font = 'bold ' + A.fs + 'px system-ui';
+      ctx.fillText(p.dir > 0 ? A.glyph + '→' : '←' + A.glyph, sxp < 0 ? 24 : W - 24, clamp(p.y + 6, 40, H - 30));
+    }
+  }
+  for (const s of snow){ ctx.fillStyle = 'rgba(255,255,255,0.8)'; ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, TAU); ctx.fill(); }
+  if (G.flash > 0){ ctx.fillStyle = `rgba(255,240,160,${(0.25*G.flash).toFixed(3)})`; ctx.fillRect(0,0,W,H); }
+  if (G.redFlash > 0){ ctx.fillStyle = `rgba(220,40,30,${(0.3*G.redFlash).toFixed(3)})`; ctx.fillRect(0,0,W,H); }
+  if (G.phase === 'menu') drawMenu();
+  else {
+    drawHUD();
+    if (G.tut) drawTutBanner();
+    if (G.paused){ ctx.fillStyle = 'rgba(4,6,18,0.6)'; ctx.fillRect(0,0,W,H); ctx.fillStyle='#fff'; ctx.font='bold 28px system-ui'; ctx.textAlign='center';  ctx.fillText('PAUSED — TAP OR PRESS P TO RESUME', W/2, H/2); }
+    if (G.phase === 'over') drawOver();
+    if (G.phase === 'levelclear') drawLevelClear();
+    if (G.phase === 'levelfail') drawLevelFail();
+  }
+}
+
+// ---------- Input / flow ----------
+const keys = { up:false, down:false, left:false, right:false };
+function enterAction(){
+  if (!G) return;
+  if (G.tut && G.tut.stage === TUT.DONE){ tutFinishToCampaign(); return; }
+  if (G.phase === 'levelclear') startLevel(G.level+1, G.spirit, G.score);
+  else if (G.phase === 'levelfail') startLevel(G.level, G.levelStartSpirit, G.score);
+  else if (G.phase === 'over') startRun();
+}
+function spaceAction(){
+  SND.ensure();
+  if (G.tut && G.tut.stage === TUT.DONE){ tutFinishToCampaign(); return; }
+  if (G.phase === 'menu'){ startRun(); SND.startMusic(); }
+  else if (G.phase === 'play') releaseGift();
+  else enterAction();
+}
+window.addEventListener('keydown', e => {
+  if (['ArrowUp','KeyW'].includes(e.code)) keys.up = true;
+  if (['ArrowDown','KeyS'].includes(e.code)) keys.down = true;
+  if (['ArrowRight','KeyD'].includes(e.code)) keys.right = true;
+  if (['ArrowLeft','KeyA'].includes(e.code)) keys.left = true;
+  if (['ArrowRight','ArrowLeft'].includes(e.code)) e.preventDefault();
+  if (e.code === 'Space'){ e.preventDefault(); spaceAction(); }
+  if (e.code === 'Enter'){ if (G.tut && G.tut.stage === TUT.DONE) tutFinishToCampaign(); else enterAction(); }
+  if (e.code === 'KeyT' && (G.phase === 'menu' || G.phase === 'over')) startTutorial();
+  if (e.code === 'KeyR'){ if (G.phase==='over') startRun(); else if (G.tut && G.tut.stage === TUT.DONE){ SND.stopMusic(); G.tut = null; G.phase = 'menu'; G.camX = Math.max(0, G.sleigh.x - 500); G.sleigh.x = G.camX + 260; G.genUpTo = G.camX - 200; G.houses.length = 0; G.obstacles.length = 0; } }
+  if (e.code === 'KeyP' && (G.phase==='play')) G.paused = !G.paused;
+  if (e.code === 'KeyM'){ SND.muted = !SND.muted; if (SND.musGain) SND.musGain.gain.value = SND.muted ? 0 : 0.16; }
+  if (e.code === 'KeyF') toggleFullscreen();
+  if (window.instRefresh) window.instRefresh(false);
+});
+window.addEventListener('keyup', e => {
+  if (['ArrowUp','KeyW'].includes(e.code)) keys.up = false;
+  if (['ArrowDown','KeyS'].includes(e.code)) keys.down = false;
+  if (['ArrowRight','KeyD'].includes(e.code)) keys.right = false;
+  if (['ArrowLeft','KeyA'].includes(e.code)) keys.left = false;
+});
+// ---- touch controls: left thumb pad (fly + throttle) and drop button ----
+(function(){
+  const pad = document.getElementById('tcpad'), knob = document.getElementById('tknob');
+  if (!pad) return;
+  let pid = null; const R = 44;
+  const setFrom = (dx, dy) => {
+    const d = Math.hypot(dx, dy);
+    if (d > 14){
+      const k = Math.min(d, R) / d;
+      knob.style.transform = 'translate(' + (dx*k).toFixed(1) + 'px,' + (dy*k).toFixed(1) + 'px)';
+      keys.up = dy < -14; keys.down = dy > 14; keys.right = dx > 22; keys.left = dx < -22;
+    } else {
+      knob.style.transform = 'translate(0,0)';
+      keys.up = keys.down = keys.left = keys.right = false;
+    }
+  };
+  const center = () => { const r = pad.getBoundingClientRect(); return {x: r.left + r.width/2, y: r.top + r.height/2}; };
+  const clearKeys = () => { knob.style.transform = 'translate(0,0)'; keys.up = keys.down = keys.left = keys.right = false; };
+  pad.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); pid = e.pointerId;
+    try { pad.setPointerCapture(pid); } catch (_){}
+    const c = center(); setFrom(e.clientX - c.x, e.clientY - c.y); });
+  pad.addEventListener('pointermove', e => { if (pid !== e.pointerId) return; e.preventDefault();
+    const c = center(); setFrom(e.clientX - c.x, e.clientY - c.y); });
+  const rel = e => { if (pid !== e.pointerId) return; pid = null; clearKeys(); };
+  pad.addEventListener('pointerup', rel); pad.addEventListener('pointercancel', rel);
+  const drop = document.getElementById('tcdrop');
+  if (drop) drop.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); spaceAction(); });
+  // ---- screen taps: start / pause / next level (outside the controls) ----
+  window.addEventListener('pointerdown', e => {
+    if (e.target && e.target.closest && e.target.closest('#tcpad,#tcdrop,#inst,#instchip')) return;
+    if (!G) return;
+    if (G.phase === 'menu'){
+      const fr = fsRect();
+      if (e.clientX >= fr.x && e.clientX <= fr.x + fr.w && e.clientY >= fr.y && e.clientY <= fr.y + fr.h) toggleFullscreen();
+      else if (window.TUTBTN && e.clientY >= window.TUTBTN.y && e.clientY <= window.TUTBTN.y + window.TUTBTN.h &&
+          e.clientX >= window.TUTBTN.x && e.clientX <= window.TUTBTN.x + window.TUTBTN.w) startTutorial();
+      else spaceAction();
+    }
+    else if (G.phase === 'play'){ if (G.tut && G.tut.stage === TUT.DONE) tutFinishToCampaign(); else G.paused = !G.paused; }
+    else if (G.phase === 'levelclear' || G.phase === 'levelfail' || G.phase === 'over') enterAction();
+    if (window.instRefresh) window.instRefresh(false);
+  });
+  window.addEventListener('contextmenu', e => e.preventDefault());
+})();
+
+// ---------- Add-to-Home-Screen (iOS: bookmark-app instructions · Android: native prompt) ----------
+const instEl = document.getElementById('inst'), instChip = document.getElementById('instchip');
+const INST_DISK = 'sleig_inst_dismiss', INST_SEEN = 'sleig_inst_seen';
+let instBip = null, instLastPhase = '';
+function instStandalone(){ try {
+  return matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches || navigator.standalone === true;
+} catch(e){ return false; } }
+function instIsIOS(){ return /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); }
+function instIsDroid(){ return /Android/i.test(navigator.userAgent) && /Chrome/i.test(navigator.userAgent); }
+function instDismissed(){ try { return !!localStorage.getItem(INST_DISK); } catch(e){ return false; } }
+function instDismiss(){ try { localStorage.setItem(INST_DISK, '1'); } catch(e){} instHide(); }
+function instHide(){ instEl.style.display = 'none'; instChip.style.display = 'none'; }
+function instPhase(){ return (window.SLEIGH && SLEIGH.g) ? SLEIGH.g().phase : 'menu'; }
+function instBodyHTML(){
+  if (instIsIOS()) return '<h3>🎅 PLAY FULL-SCREEN (iPhone / iPad)</h3>Safari has no one-tap install, but saving the bookmark app takes 5 seconds:<ol>' +
+    '<li>Tap the <b>Share</b> button <b>&#8599;&#65039;</b> — the square with the up arrow — in Safari\'s toolbar</li>' +
+    '<li>Scroll down and choose <b>&ldquo;Add to Home Screen&rdquo;</b></li>' +
+    '<li>Tap <b>Add</b>, then open <b>SLEIGHER</b> from its new icon</li></ol>' +
+    '<div class="sub">Launched from the icon, SLEIGHER fills the entire screen — no address bar, no toolbars — a real app experience.</div>';
+  return '<h3>🎅 INSTALL SLEIGHER</h3>Installed, the game runs full-screen with no browser bars.<div class="sub">No install button showing? Chrome\'s menu <b>&#8942;</b> &rarr; <b>&ldquo;Install app&rdquo;</b> (or &ldquo;Add to Home screen&rdquo;) does the same thing.</div>';
+}
+function instShowCard(){
+  instEl.innerHTML = instBodyHTML() + '<div class="btns">' +
+    (instIsDroid() && instBip ? '<button class="go" id="instGo">⬇ INSTALL APP</button>' : '<button class="go" id="instGo">GOT IT — FLY NOW</button>') +
+    '<button class="no" id="instNo">NEVER ASK AGAIN</button></div>';
+  instEl.style.display = 'block';
+  document.getElementById('instGo').addEventListener('click', () => {
+    if (instBip && instBip.prompt){
+      instBip.prompt();
+      if (instBip.userChoice) instBip.userChoice.then(r => { if (r && r.outcome === 'accepted') { instDismiss(); return; } instBip = null; instHide(); instRefresh(false); });
+      else { instHide(); instRefresh(false); }
+    } else { instHide(); instRefresh(false); }
+  });
+  document.getElementById('instNo').addEventListener('click', instDismiss);
+}
+window.instRefresh = null;   // self-export below
+function instRefresh(open){
+  const menuish = instPhase() === 'menu' || instPhase() === 'over';
+  const show = !instStandalone() && !instDismissed() && menuish && (instIsIOS() || (instIsDroid() && instBip));
+  instChip.textContent = instIsIOS() ? '📲 FULLSCREEN SETUP' : '⬇ INSTALL APP';
+  instChip.style.display = show ? 'block' : 'none';
+  if (!show) instEl.style.display = 'none';
+  else if (open) instShowCard();
+}
+function instTick(){
+  const ph = instPhase();
+  if (ph !== instLastPhase){ instLastPhase = ph; instRefresh(false); }
+}
+window.addEventListener('beforeinstallprompt', e => {
+  e.preventDefault(); instBip = e; instRefresh(false);
+  try { if (!localStorage.getItem(INST_SEEN) && !instDismissed()){ localStorage.setItem(INST_SEEN, '1'); instRefresh(true); } }
+  catch(err){ /* private mode: keep chip-only */ }
+});
+window.addEventListener('appinstalled', () => { instBip = null; instDismiss(); });
+instChip.addEventListener('click', () => instRefresh(true));
+window.instRefresh = instRefresh;
+// iOS has no install event to hook — show the bookmark-app recipe once, then offer the chip
+try {
+  if (instIsIOS() && !instStandalone() && !instDismissed() && !localStorage.getItem(INST_SEEN)){
+    localStorage.setItem(INST_SEEN, '1'); instShowCard();
+  }
+} catch(e){}
+instRefresh(false);
+
+// ---------- Fullscreen (Android/desktop API; iOS: Add to Home Screen) ----------
+const fsProbe = document.createElement('div');
+fsProbe.style.cssText = 'position:fixed;top:0;left:0;height:0;padding-top:env(safe-area-inset-top);pointer-events:none';
+document.body.appendChild(fsProbe);
+let fsToast = null;
+function fsActive(){ return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+function fsRect(){
+  const sat = parseFloat(getComputedStyle(fsProbe).paddingTop) || 0;   // notch/status-bar under standalone
+  return { x: W - 158, y: 10 + sat, w: 146, h: 26 };
+}
+function toggleFullscreen(){
+  const d = document;
+  if (fsActive()){ const ex = d.exitFullscreen || d.webkitExitFullscreen; if (ex) ex.call(d); return; }
+  const el = d.documentElement, fn = el.requestFullscreen || el.webkitRequestFullscreen;
+  if (fn){
+    try { const p = fn.call(el, { navigationUI: 'hide' }); if (p && p.catch) p.catch(() => {}); return; }
+    catch (e){ /* fall through to the hint */ }
+  }
+  fsToast = { msg: 'FULLSCREEN UNAVAILABLE HERE \u2014 ON IPHONE: SHARE \u25B8 ADD TO HOME SCREEN', t: 4.5 };
+}
+document.addEventListener('fullscreenchange', () => { try { resize(); } catch (e){} });
+document.addEventListener('webkitfullscreenchange', () => { try { resize(); } catch (e){} });
+
+// ---------- Main loop ----------
+let last = performance.now();
+function frame(now){
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (fsToast){ fsToast.t -= dt; if (fsToast.t <= 0) fsToast = null; }
+  instTick();
+  if (window.innerWidth !== W || window.innerHeight !== H) resize();   // self-heal mobile viewport/rotation changes
+  if (G){
+    if (G.phase === 'menu'){ G.camX += 70*dt; G.sleigh.x = G.camX + 260; G.sleigh.y = H*0.3 + Math.sin(G.t2*0.9)*30; ensureStructures(); }
+  }
+  step(dt);
+  render();
+  requestAnimationFrame(frame);
+}
+
+window.__errs = [];
+window.addEventListener('error', e => window.__errs.push(String(e.message)));
+
+resize();
+snow = makeSnow();
+G = { phase:'menu', t:0, t2:0, camX:0, baseSeed:(Math.random()*1e9)|0, level:1,
+      cfg: levelCfg(1), rng: mulberry32(1), houses:[], obstacles:[], genUpTo:0,
+      sleigh:{x:0,y:200,vy:0,tilt:0}, wind:0, vx:60, spirit:100, gift:null, queue:null,
+      fallings:[], target:null, deer:null, paused:false, shake:0, flash:0, redFlash:0,
+      crashed:null, crashCause:null, doomedT:0, boomT:0, crashSite:null, bannerT:-9, winNull:null,
+      cars: [], carBag: [],
+    wanted: 0, hits: 0, pursuit: [], shots: [], hitCd: 0,
+      bagLeft:0, delivered:0, misses:0, skips:0, streak:0, bestStreak:0, score:0, levelStartSpirit:100, baseS:0, tut:null };
+ensureStructures();
+requestAnimationFrame(frame);
+
+// ---------- Test hooks ----------
+window.SLEIGH = {
+  reset(seed){ G = { baseSeed: (seed>>>0) }; startLevel(1, 100, 0); return this.state(); },
+  step(dt){ step(dt); },
+  render(){ render(); },
+  state(){ return { phase:G.phase, spirit:G.spirit, score:G.score, delivered:G.delivered,
+    misses:G.misses, skips:G.skips, streak:G.streak, level:G.level, bag:G.bagLeft,
+    queue: G.queue ? G.queue.length : 0, wind:G.wind, vx:G.vx,
+    sleigh:{x:G.sleigh.x, y:G.sleigh.y, vy:G.sleigh.vy},
+    win: dropWindow(), winNull: G.winNull, crashCause: G.crashCause,
+    tgt: G.target ? {x:G.target.x, w:G.target.w, h:G.target.h, roofH:G.target.roofH, chOff:G.target.chOff, resolved:G.target.resolved} : null,
+    zone: G.gift ? G.gift.zone : null, tut: G.tut ? G.tut.stage : null,
+    zpos: (G.gift && G.target) ? zonePos(G.target, G.gift.zone) : null,
+    fallings: G.fallings.length, obstacles: G.obstacles.length, houses: G.houses.length,
+    cars: (G.cars || []).map(c => ({x: Math.round(c.x), kind: c.kind, dir: c.dir, a: Math.round(c.a), b: Math.round(c.b)})),
+    wanted: Math.round(G.wanted*10)/10, hits: G.hits,
+    pursuit: (G.pursuit || []).map(p => ({kind: p.kind, x: Math.round(p.x), y: Math.round(p.y + (p.bob||0)), retire: !!p.retire})),
+    shots: (G.shots || []).length,
+    spdMul: G.spdMul || 1, spdTgt: G.spdTgt || 1, vx: Math.round(G.vx), paused: !!G.paused,
+    planes: (G.planes||[]).map(p => { const A = AIRC[p.kind] || AIRC.jet;
+      return [Math.round(p.x-A.hw), Math.round(p.x+A.hw), Math.round(p.y-A.hh), Math.round(p.y+A.hh), p.dir, p.kind||'jet']; }),
+    obs: G.obstacles.filter(o => (o.x+o.w) > G.sleigh.x - 100 && o.x < G.sleigh.x + 1400)
+                    .map(o => [Math.round(o.hitX1), Math.round(o.hitX2), Math.round(o.hitTop)]) }; },
+  setKey(k,v){ keys[k] = !!v; },
+  release(){ releaseGift(); },
+  window(){ return dropWindow(); }, windowFor(q){ return dropWindowFor(q); },
+  enter(){ enterAction(); },
+  dbg(){ return { lastFloats: floats.slice(-3), parts: particles.length }; },
+  g(){ return G; },   // harness hook
+  config: CONFIG,
+  toMenu(){ if (G.phase==='play') SND.stopMusic(); G.phase='menu'; },
+};
+})();
+</script>
+</body>
+</html>

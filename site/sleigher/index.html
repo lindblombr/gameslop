@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sleigher — Reign in Snow</title>
+<meta name="description" content="Sleigher is a single-file browser game: fly the sleigh, time the gift release, drop presents down chimneys, and dodge the air traffic. Built with AI, playable in any browser.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg-0:#0B1220; --bg-1:#101B30; --bg-2:#152441;
+    --ink:#E9EFF5; --ink-dim:#A7B6C6; --ink-faint:#6E8093;
+    --accent:#ffd23d; --accent-hi:#ffe66d; --teal:#4FB8AE;
+    --line:rgba(232,176,75,.16); --line-soft:rgba(167,182,198,.12);
+    --card:rgba(21,36,65,.66); --radius:16px;
+    --font-display:"Space Grotesk",system-ui,-apple-system,sans-serif;
+    --font-body:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    --font-mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{font-family:var(--font-body);background:var(--bg-0);color:var(--ink);line-height:1.6;-webkit-font-smoothing:antialiased}
+  ::selection{background:var(--accent);color:#141005}
+  a{color:inherit;text-decoration:none}
+  .wrap{max-width:1000px;margin:0 auto;padding:0 24px}
+  .kicker{font-family:var(--font-mono);font-size:.76rem;letter-spacing:.16em;text-transform:uppercase;color:var(--teal);margin-bottom:12px}
+  h1{font-family:var(--font-display);font-weight:700;font-size:clamp(2rem,4vw,2.9rem);line-height:1.1;letter-spacing:-.015em}
+  h2{font-family:var(--font-display);font-weight:700;font-size:1.3rem;margin-bottom:14px}
+  .btn{display:inline-flex;align-items:center;gap:9px;font-family:var(--font-display);font-weight:600;font-size:.95rem;padding:12px 22px;border-radius:11px;border:1px solid transparent;cursor:pointer;transition:transform .15s,box-shadow .15s,background .15s,border-color .15s}
+  .btn-primary{background:var(--accent);color:#181203;box-shadow:0 6px 20px rgba(0,0,0,.3)}
+  .btn-primary:hover{background:var(--accent-hi);transform:translateY(-1px)}
+  .btn-ghost{border-color:var(--line);color:var(--ink)}
+  .btn-ghost:hover{border-color:var(--accent);color:var(--accent)}
+  .topline{position:sticky;top:0;z-index:50;background:rgba(11,18,32,.85);backdrop-filter:blur(12px);border-bottom:1px solid var(--line-soft)}
+  .topline .wrap{display:flex;align-items:center;height:56px;gap:20px}
+  .topline .home{font-family:var(--font-mono);font-size:.8rem;color:var(--ink-dim)}
+  .topline .home:hover{color:var(--accent)}
+  .topline .sp{margin-left:auto;font-family:var(--font-mono);font-size:.74rem;color:var(--ink-faint);letter-spacing:.1em;text-transform:uppercase}
+  .hero{background:radial-gradient(900px 420px at 80% -10%,rgba(79,184,174,.10),transparent 60%),linear-gradient(180deg,var(--bg-1) 0%,var(--bg-0) 80%);border-bottom:1px solid var(--line-soft);padding:64px 0 52px}
+  .hero p.lede{color:var(--ink-dim);font-size:1.08rem;max-width:42rem;margin-top:14px}
+  .cta-row{display:flex;gap:14px;margin-top:26px;flex-wrap:wrap}
+  section{padding:48px 0}
+  .play-frame{background:var(--card);border:1px solid var(--line-soft);border-radius:var(--radius);padding:14px;box-shadow:0 24px 60px rgba(0,0,0,.4)}
+  .play-frame iframe{display:block;width:100%;height:72vh;min-height:480px;border:0;border-radius:10px;background:#000}
+  .play-note{font-family:var(--font-mono);font-size:.74rem;color:var(--ink-faint);padding:10px 6px 2px;text-align:center}
+  .grid-2{display:grid;grid-template-columns:repeat(2,1fr);gap:18px}
+  .card{background:var(--card);border:1px solid var(--line-soft);border-radius:var(--radius);padding:24px}
+  .card h3{font-family:var(--font-display);font-size:1.05rem;font-weight:600;margin-bottom:8px}
+  .card p, .card li{color:var(--ink-dim);font-size:.93rem}
+  .card ul{margin-left:18px}
+  .card li{margin-bottom:6px}
+  kbd{font-family:var(--font-mono);font-size:.8em;background:var(--bg-2);border:1px solid var(--line-soft);border-bottom-width:2px;border-radius:6px;padding:2px 7px;color:var(--ink)}
+  footer{border-top:1px solid var(--line-soft);padding:32px 0;color:var(--ink-faint);font-size:.85rem}
+  @media (max-width:760px){.grid-2{grid-template-columns:1fr}.play-frame iframe{height:60vh}}
+</style>
+</head>
+<body>
+<div class="topline"><div class="wrap">
+  <a class="home" href="../">← gameslop</a>
+  <span class="sp">sleigher</span>
+</div></div>
+
+<div class="hero">
+  <div class="wrap">
+    <div class="kicker">gameslop · flight · delivery</div>
+    <h1>Sleigher <span style="color:var(--accent)">— Reign in Snow</span></h1>
+    <p class="lede">Fly the sleigh over the snowbound town, time your release, and drop gifts
+    down chimneys — while dodging chartered planes, jumbo jets, and the occasional news
+    helicopter. Every level is one bag of gifts; every home is a delivery. Miss and the
+    neighborhood notices.</p>
+    <div class="cta-row">
+      <a class="btn btn-primary" href="#play">▶ Play now</a>
+      <a class="btn btn-ghost" href="#controls">Controls</a>
+    </div>
+  </div>
+</div>
+
+<section id="play">
+  <div class="wrap">
+    <h2>Play</h2>
+    <div class="play-frame">
+      <iframe src="sleigher.html" title="Sleigher — play in browser" loading="lazy"></iframe>
+      <div class="play-note">single HTML file · no install · keyboard or touch</div>
+    </div>
+  </div>
+</section>
+
+<section id="controls">
+  <div class="wrap">
+    <div class="grid-2">
+      <div class="card">
+        <h3>How to fly</h3>
+        <ul>
+          <li><kbd>SPACE</kbd> or tap — fly / release a gift</li>
+          <li>Release when the sleigh is <strong>inside the cone</strong> — delivered +5%, missed −8%, never delivered −4%</li>
+          <li><kbd>←</kbd> or <kbd>A</kbd> — halve speed for 1.5s; slower means wider cones</li>
+          <li>Some homes want 2–3 gifts — slow down and tap again</li>
+          <li>Drop short on the house ahead, on purpose — a miss damages the home</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>What's up there</h3>
+        <ul>
+          <li>Chimneys, rooftops, back yards, pine trees — and the occasional mailbox</li>
+          <li>Air traffic: charter planes, dreamliners, cargo jumbos, news helicopters</li>
+          <li>Getting clipped costs you — dodge, or fly by the sleigh and tell the tale</li>
+          <li>New pilots: the menu has a <strong>Training School</strong> tutorial level</li>
+          <li>Pause any time with <kbd>P</kbd></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer><div class="wrap">
+  Sleigher — a single HTML file, part of <a href="../../" style="color:var(--ink-dim)">lab4t.xyz</a>.
+  Source: <a href="https://github.com/lindblombr/gameslop" style="color:var(--ink-dim)">github.com/lindblombr/gameslop</a>.
+</div></footer>
+</body>
+</html>
